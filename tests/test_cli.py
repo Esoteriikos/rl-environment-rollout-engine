@@ -15,3 +15,14 @@ def test_run_writes_a_replay_and_metrics(tmp_path, monkeypatch, capsys) -> None:
     assert "policy utilisation" in capsys.readouterr().out
     assert (out / "metrics.json").exists()
     assert sum(len(e["step"]) for e in ReplayReader(out).episodes()) >= 300
+
+
+def test_compare_writes_results_with_the_machine_columns(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "make_policy", lambda args, obs, act: LinearPolicy(4, 2))
+    monkeypatch.setattr(cli, "describe_machine", lambda device: {"gpu": device})
+    out = tmp_path / "compare.csv"
+    argv = ["compare", "--num-envs", "2", "--skews", "2", "--seconds", "0.5", "--repeats", "1"]
+    assert cli.main([*argv, "--out", str(out)]) == 0
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 4
+    assert lines[0].endswith("gpu")
