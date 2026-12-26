@@ -186,7 +186,7 @@ class Collector:
 
     def _on_crash(self, ev: Crashed, now: float) -> None:
         m = self.metrics
-        m.crashes += 1
+        m.crashes += ev.at_fault
         self._crashed_at[ev.slot] = now
         self._pending.discard(ev.slot)
         self._ready.pop(ev.slot, None)
