@@ -227,7 +227,12 @@ class EnvPool:
     def _on_wake(self) -> None:
         self._wake_recv.recv_bytes()
         if self._launch_error is not None:
-            raise RuntimeError("could not start a worker process") from self._launch_error
+            alive = len(self._conn_to_worker) + len(self._warming) + len(self._warm)
+            raise RuntimeError(
+                f"could not start a worker process with {alive} already running: "
+                f"{self._launch_error}. If this is a limit on open files or processes, raise "
+                f"it (`ulimit -n`, `ulimit -u`) or put more environments in each worker."
+            ) from self._launch_error
         while self._launched:
             proc, conn = self._launched.popleft()
             self._warming[conn] = proc

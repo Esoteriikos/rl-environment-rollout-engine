@@ -1,0 +1,58 @@
+name: measure
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: length of each long run
+        default: "20"
+
+jobs:
+  tables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [rule, workers, timeout, checkpoint, limits]
+        seed: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --group dev
+      - run: uv run --no-sync python benchmarks/measure.py ${{ matrix.what }} --seed ${{ matrix.seed }} --out out/${{ matrix.what }}-${{ matrix.seed }}.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.what }}-${{ matrix.seed }}
+          path: out/
+
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [resume, crash-storm, restart-with-loss]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+      - run: uv sync --locked --group dev
+      - run: uv run --no-sync python benchmarks/measure.py soak --scenario ${{ matrix.scenario }} --minutes ${{ inputs.minutes }} --out out/soak-${{ matrix.scenario }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: soak-${{ matrix.scenario }}
+          path: out/
+
+  upstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --isolated --no-project --python 3.13 --with gymnasium==1.4.0 python docs/upstream_repro.py
