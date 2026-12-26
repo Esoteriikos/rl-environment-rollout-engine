@@ -142,7 +142,7 @@ def test_waiting_for_everyone_gives_full_batches(tmp_path) -> None:
         policy=policy,
         rule_all=True,
     )
-    assert set(policy.batch_sizes) == {2}
+    assert policy.batch_sizes == {2}
 
 
 def test_max_wait_releases_a_partial_batch(tmp_path) -> None:

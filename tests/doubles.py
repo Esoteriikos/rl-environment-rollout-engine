@@ -26,11 +26,11 @@ class LinearPolicy:
         self.seconds = seconds
         self.per_item = per_item
         self._w = np.random.default_rng(seed).normal(size=(obs_dim, num_actions))
-        self.batch_sizes: list[int] = []
+        self.batch_sizes: set[int] = set()  # which sizes occurred; stays small in long runs
 
     def act(self, obs: np.ndarray) -> np.ndarray:
         end = time.perf_counter() + self.seconds + self.per_item * len(obs)
-        self.batch_sizes.append(len(obs))
+        self.batch_sizes.add(len(obs))
         while time.perf_counter() < end:
             pass
         return np.argmax(obs.reshape(len(obs), -1) @ self._w, axis=1)
