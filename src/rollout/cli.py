@@ -45,6 +45,7 @@ def add_compare_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--min-batch", type=int, default=None, help="default: half of num-envs")
     p.add_argument("--max-wait", type=float, default=5.0, help="ms")
     p.add_argument("--checkpoint-every", type=int, default=1)
+    p.add_argument("--rllib", action="store_true", help="also measure Ray RLlib's sampler")
     p.add_argument("--out", default="results/compare.csv")
     add_policy_args(p)
 
@@ -159,7 +160,7 @@ def run_command(args: argparse.Namespace) -> int:
 
 
 def compare_command(args: argparse.Namespace) -> int:
-    from rollout.compare import compare, write_csv
+    from rollout.compare import compare, run_rllib, write_csv
 
     make_env = partial(make_gym_env, args.env)
     probe = make_env()
@@ -180,12 +181,14 @@ def compare_command(args: argparse.Namespace) -> int:
         max_wait=args.max_wait / 1000.0,
         checkpoint_every=args.checkpoint_every,
         repeats=args.repeats,
+        rllib=partial(run_rllib, hidden=args.hidden, layers=args.layers) if args.rllib else None,
     ):
         rows.append({**row, "env": args.env, "hidden": args.hidden, "layers": args.layers, **where})
         write_csv(args.out, rows)
+        busy = row["policy_utilisation"]
         print(
             f"{row['mode']:<17} {row['skew']:>5g} {row['steps_per_second']:>9,.0f} "
-            f"{row['policy_utilisation']:>12.1%} {row['mean_batch']:>11.1f}",
+            f"{'' if busy == '' else format(busy, '.1%'):>12} {row['mean_batch']:>11.1f}",
             flush=True,
         )
     print(f"wrote {args.out}")

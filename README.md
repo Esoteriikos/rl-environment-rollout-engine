@@ -60,6 +60,8 @@ uv run --extra cuda rollout compare --env CartPole-v1 --num-envs 16 --skews 1 2 
 
 It takes about 20 minutes. Skew is the ratio between the slowest and the fastest environment's added delay. The average delay is 5 ms at every skew. To produce a single row, pass one value to `--skews`.
 
+Add `--rllib` to measure Ray RLlib's sampler as well, after `uv sync --extra cuda --extra rllib`. RLlib steps the same environments in lockstep and brings its own network of the same width and depth.
+
 Fast, even environments are the case where lockstep stepping should win:
 
 ```bash

@@ -5,7 +5,7 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 ## Status
 
 - **Level 1, works: code complete, waiting for a run on a CUDA machine.** Workers, batching, recovery, replay, metrics and the CLI pass their tests on Linux and Windows with a test policy. `CudaPolicy` and the quickstart have not been run on a GPU yet. To close: `uv sync --extra cuda`, `uv run --extra cuda pytest -m gpu`, then the README quickstart.
-- **Level 2, measured: `rollout compare` is written, no results recorded.** To close: run the README command, commit `results/compare.csv`, fill the table. Ray RLlib's sampler is not in the comparison yet.
+- **Level 2, measured: `rollout compare` is written, no results recorded.** To close: run the README command, commit `results/compare.csv`, fill the table. `--rllib` adds Ray RLlib's sampler. CI runs it on Linux for one second with a small network, only to show that it works.
 - Levels 3 and 4: not started.
 
 ### `rl-environment-rollout-engine` (backlog)
@@ -54,3 +54,4 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 - **2026-12-26, closing the pipe is the stop signal.** It needs no message, cannot block, and also ends workers whose parent was killed.
 - **2026-12-26, three modes in the comparison.** Lockstep on this engine separates the cost of checkpoints from the gain of the batching rule. Without it a slow engine with a good rule and a fast engine with a poor rule look the same.
 - **2026-12-26, the exact crash equivalence test uses one environment.** With several environments and a shared step budget, how far each one gets depends on timing. A second test covers three environments with random crashes and compares the episodes both runs finished.
+- **2026-12-26, RLlib is measured through its own env runner on our environments.** RLlib 2.61 builds its vector environments with `gymnasium.make_vec`, so its sampler is lockstep like the baseline, plus RLlib's connectors and episode objects. It builds every environment from one factory and cannot give each its own delay, so the comparison hands it a ready `AsyncVectorEnv` through its vector entry point. RLlib pins `gymnasium==1.2.2`, and the lock file uses that version throughout so that every row runs the same Gymnasium.

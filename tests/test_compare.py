@@ -1,10 +1,11 @@
 import csv
+import sys
 from functools import partial
 
 import pytest
 
 from doubles import LinearPolicy, make_counter_env
-from rollout.compare import MODES, compare, run_async_vector_env, run_engine, write_csv
+from rollout.compare import MODES, compare, run_async_vector_env, run_engine, run_rllib, write_csv
 from rollout.faults import FaultConfig
 
 make_env = partial(make_counter_env, length=20)
@@ -41,3 +42,13 @@ def test_a_dead_worker_ends_the_baseline_but_not_the_engine() -> None:
     )
     assert m.crashes == 1
     assert m.env_steps > 12
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="checked on Linux")
+def test_rllib_samples_the_same_environments() -> None:
+    pytest.importorskip("ray.rllib")
+    fault = FaultConfig(delay_mean=0.005, delay_skew=2.0)
+    m = run_rllib(make_env, 2, fault=fault, seconds=1.0, hidden=16, layers=1, num_gpus=0)
+    # 1.33 times the mean delay is the slower environment's step, so 300 steps/s is the cap.
+    assert 20 < m.steps_per_second < 300
+    assert m.episodes_completed > 0
