@@ -61,6 +61,7 @@ def add_run_args(p: argparse.ArgumentParser) -> None:
         "--max-wait", type=float, default=5.0, help="ms the oldest ready env may wait; -1 = forever"
     )
     p.add_argument("--checkpoint-every", type=int, default=1)
+    p.add_argument("--envs-per-worker", type=int, default=1, help="environments per process")
     p.add_argument("--spares", type=int, default=1, help="warm spare worker processes")
     add_policy_args(p)
     p.add_argument("--delay-mean", type=float, default=0.0, help="added env delay, ms per step")
@@ -125,6 +126,7 @@ def run_command(args: argparse.Namespace) -> int:
         fault=fault,
         seed=args.seed,
         checkpoint_every=args.checkpoint_every,
+        envs_per_worker=args.envs_per_worker,
         spares=args.spares,
     )
     try:

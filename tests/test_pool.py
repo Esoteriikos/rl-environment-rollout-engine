@@ -143,3 +143,32 @@ def test_gives_up_after_repeated_failures() -> None:
                 collect_ready(pool, 1)
     finally:
         pool.close()
+
+
+def test_a_worker_is_split_over_the_environments_that_are_left() -> None:
+    with EnvPool(partial(make_counter_env, length=5), 5, envs_per_worker=2, spares=0) as pool:
+        records, crashes = lockstep(pool, 6)
+        assert [w.slots for w in pool._workers] == [(0, 1), (2, 3), (4,)]
+    assert not crashes
+    assert sorted(r.slot for r in records) == sorted(list(range(5)) * 6)
+
+
+def test_only_the_environment_that_was_running_is_at_fault() -> None:
+    fault = FaultConfig(crash_at_steps=(3,), crash_slots=(1,))
+    with EnvPool(partial(make_counter_env, length=50), 3, fault=fault, envs_per_worker=3) as pool:
+        _, crashes = lockstep(pool, 6)
+    assert [(c.slot, c.at_fault, c.resumed) for c in crashes] == [
+        (0, False, True),
+        (1, True, True),
+        (2, False, True),
+    ]
+    assert (pool.crashes, pool.resumes) == (1, 3)
+
+
+def test_a_worker_killed_from_outside_is_replaced() -> None:
+    with EnvPool(partial(make_counter_env, length=50), 2) as pool:
+        collect_ready(pool, 2)
+        pool._workers[0].process.kill()
+        ready, crashes = collect_ready(pool, 1)
+        assert [(c.slot, c.resumed) for c in crashes] == [(0, True)]
+        assert ready[0].slot == 0

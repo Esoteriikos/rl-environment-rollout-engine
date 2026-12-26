@@ -16,7 +16,11 @@ from rollout.replay import ReplayReader, ReplayWriter
 FIELDS = ("obs", "next_obs", "action", "reward", "terminated", "truncated", "step")
 
 
-def collect(path, make_env, *, steps, num_envs=2, policy=None, pool_args=None, **rule):
+def collect(
+    path, make_env, *, steps, num_envs=2, policy=None, pool_args=None, rule_all=False, **rule
+):
+    if rule_all:
+        rule = {"min_batch": num_envs, "max_wait": None}
     with EnvPool(make_env, num_envs, seed=7, **(pool_args or {})) as pool:
         obs = space_shape_dtype(pool.observation_space)
         writer = ReplayWriter(path, *obs, *space_shape_dtype(pool.action_space), chunk_steps=64)
@@ -85,6 +89,28 @@ def test_random_crashes_across_environments_leave_no_gaps(tmp_path) -> None:
     assert metrics.crashes == metrics.resumes > 0
     assert_no_gaps(crashed)
     assert_same_episodes(finished(clean), finished(crashed), at_least=3)
+
+
+@pytest.mark.parametrize("checkpoint_every", [1, 5])
+def test_a_shared_worker_resumes_every_environment_it_hosts(tmp_path, checkpoint_every) -> None:
+    make_env = partial(make_gym_env, "CartPole-v1")
+    _, clean = collect(tmp_path / "clean", make_env, steps=400, num_envs=4)
+    fault = FaultConfig(crash_at_steps=(12, 21), crash_slots=(1,))
+    metrics, crashed = collect(
+        tmp_path / "crashed",
+        make_env,
+        steps=400,
+        num_envs=4,
+        rule_all=True,
+        pool_args={
+            "fault": fault,
+            "envs_per_worker": 4,
+            "checkpoint_every": checkpoint_every,
+        },
+    )
+    assert (metrics.crashes, metrics.resumes, metrics.episodes_lost) == (2, 8, 0)
+    assert_no_gaps(crashed)
+    assert_same_episodes(finished(clean), finished(crashed), at_least=4)
 
 
 def test_an_episode_that_cannot_resume_is_recorded_as_lost(tmp_path) -> None:

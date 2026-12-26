@@ -17,7 +17,7 @@ import numpy as np
 
 from rollout.faults import FaultConfig
 from rollout.shm import SharedArray
-from rollout.worker import CMD_STEP, HELLO, StepRecord, WorkerConfig, worker_main
+from rollout.worker import HELLO, IDLE, SlotStart, StepRecord, WorkerConfig, worker_main
 
 
 @dataclass
@@ -30,8 +30,11 @@ class Ready:
 
 @dataclass
 class Crashed:
-    """A worker died. A replacement will take the same slot as soon as one is warm.
+    """The worker hosting this slot died. A replacement takes over as soon as one is warm.
 
+    at_fault:
+        this environment was running when the worker died. The other environments of the
+        same worker get their own ``Crashed`` with ``at_fault`` False.
     resumed:
         the replacement restored the last checkpoint and will continue the episode.
     lost_episode:
@@ -42,6 +45,7 @@ class Crashed:
     """
 
     slot: int
+    at_fault: bool
     resumed: bool
     lost_episode: bool
     episode_index: int
@@ -51,14 +55,20 @@ class Crashed:
 
 @dataclass
 class _Slot:
-    process: mp.process.BaseProcess | None = None
-    conn: Connection | None = None
+    worker: int
     life: int = 0
     checkpoint: bytes | None = None
     checkpointable: bool | None = None
     episode_index: int = 0
     steps_in_episode: int = 0
     failures_without_progress: int = 0
+
+
+@dataclass
+class _Worker:
+    slots: tuple[int, ...]
+    process: mp.process.BaseProcess | None = None
+    conn: Connection | None = None
 
 
 def space_shape_dtype(space: gym.Space) -> tuple[tuple[int, ...], np.dtype]:
@@ -72,7 +82,11 @@ def space_shape_dtype(space: gym.Space) -> tuple[tuple[int, ...], np.dtype]:
 
 
 class EnvPool:
-    """``num_envs`` environments, one subprocess each.
+    """``num_envs`` environments spread over subprocesses, ``envs_per_worker`` in each.
+
+    Environments in the same worker run one after another, so sharing a worker suits
+    environments whose steps are short next to the cost of a process and a message. A
+    crash interrupts every environment of its worker.
 
     Observations and actions live in shared memory indexed by slot; only step records
     cross the pipes. ``wait`` returns whichever slots have finished, and transparently
@@ -88,6 +102,7 @@ class EnvPool:
         fault: FaultConfig | None = None,
         seed: int = 0,
         checkpoint_every: int = 1,
+        envs_per_worker: int = 1,
         spares: int = 1,
         max_failures_without_progress: int = 10,
     ) -> None:
@@ -95,6 +110,8 @@ class EnvPool:
             raise ValueError("num_envs must be >= 1")
         if checkpoint_every < 1:
             raise ValueError("checkpoint_every must be >= 1")
+        if envs_per_worker < 1:
+            raise ValueError("envs_per_worker must be >= 1")
         self.make_env = make_env
         self.num_envs = num_envs
         self.fault = fault
@@ -113,15 +130,21 @@ class EnvPool:
         self._obs = SharedArray.create((num_envs, *obs_shape), obs_dtype)
         self._final = SharedArray.create((num_envs, *obs_shape), obs_dtype)
         self._act = SharedArray.create((num_envs, *act_shape), act_dtype)
-        self._slots = [_Slot() for _ in range(num_envs)]
-        self._conn_to_slot: dict[Connection, int] = {}
+        self._slots = [_Slot(worker=i // envs_per_worker) for i in range(num_envs)]
+        self._workers = [
+            _Worker(tuple(range(i, min(i + envs_per_worker, num_envs))))
+            for i in range(0, num_envs, envs_per_worker)
+        ]
+        # One row per worker: the slot it is running (or IDLE), and since when.
+        self._progress = SharedArray.create((len(self._workers), 2), np.float64)
+        self._conn_to_worker: dict[Connection, int] = {}
         self.crashes = 0
         self.resumes = 0
         self._started = False
         self._closed = False
 
-        # Slots without a worker, and workers on their way to being usable:
-        # launched (by the thread) -> warming (importing) -> warm (ready for a slot).
+        # Workers without a process, and processes on their way to being usable:
+        # launched (by the thread) -> warming (importing) -> warm (ready for work).
         self._waiting: deque[int] = deque()
         self._launched: deque[tuple[mp.process.BaseProcess, Connection]] = deque()
         self._warming: dict[Connection, mp.process.BaseProcess] = {}
@@ -141,8 +164,8 @@ class EnvPool:
         if self._started:
             return
         self._started = True
-        self._waiting.extend(range(self.num_envs))
-        for _ in range(self.num_envs + self.spares):
+        self._waiting.extend(range(len(self._workers)))
+        for _ in range(len(self._workers) + self.spares):
             self._launch_requests.put(True)
         self._launcher.start()
 
@@ -190,7 +213,7 @@ class EnvPool:
         self._assign()
 
     def _assign(self) -> None:
-        """Give warm workers to slots that need one."""
+        """Give warm processes to workers that need one."""
         while self._waiting and self._warm:
             proc, conn = self._warm.popleft()
             try:
@@ -199,15 +222,19 @@ class EnvPool:
                 conn.close()
                 self._launch_requests.put(True)
                 continue
-            slot = self._waiting.popleft()
-            s = self._slots[slot]
-            s.process, s.conn = proc, conn
-            self._conn_to_slot[conn] = slot
+            index = self._waiting.popleft()
+            w = self._workers[index]
+            w.process, w.conn = proc, conn
+            self._conn_to_worker[conn] = index
 
-    def _config(self, slot: int) -> WorkerConfig:
-        s = self._slots[slot]
+    def _config(self, index: int) -> WorkerConfig:
+        starts = []
+        for slot in self._workers[index].slots:
+            s = self._slots[slot]
+            starts.append(SlotStart(slot, s.life, s.checkpoint, s.episode_index))
         return WorkerConfig(
-            slot=slot,
+            worker=index,
+            slots=tuple(starts),
             num_envs=self.num_envs,
             make_env=self.make_env,
             fault=self.fault,
@@ -216,9 +243,7 @@ class EnvPool:
             obs_spec=self._obs.spec,
             final_obs_spec=self._final.spec,
             action_spec=self._act.spec,
-            life=s.life,
-            checkpoint=s.checkpoint,
-            episode_index=s.episode_index,
+            progress_spec=self._progress.spec,
         )
 
     def close(self, timeout: float = 5.0) -> None:
@@ -233,7 +258,7 @@ class EnvPool:
         for proc, conn in idle:
             proc.terminate()
             conn.close()
-        running = [(s.process, s.conn) for s in self._slots if s.process and s.conn]
+        running = [(w.process, w.conn) for w in self._workers if w.process and w.conn]
         for _, conn in running:
             conn.close()  # a worker leaves its loop when its pipe closes
         deadline = time.monotonic() + timeout
@@ -248,6 +273,7 @@ class EnvPool:
         self._obs.close()
         self._final.close()
         self._act.close()
+        self._progress.close()
 
     def __enter__(self) -> EnvPool:
         self.start()
@@ -270,39 +296,44 @@ class EnvPool:
         """Write ``actions`` for ``slots`` into shared memory and tell those workers to step."""
         idx = np.asarray(slots, dtype=np.intp)
         self._act.array[idx] = actions
+        by_worker: dict[int, list[int]] = {}
         for slot in slots:
-            conn = self._slots[slot].conn
+            by_worker.setdefault(self._slots[slot].worker, []).append(slot)
+        for index, group in by_worker.items():
+            conn = self._workers[index].conn
             if conn is None:
-                raise RuntimeError(f"slot {slot} has no worker")
+                raise RuntimeError(f"slots {group} have no worker")
             # If the worker is already dead, the next wait() reports the crash.
             with contextlib.suppress(OSError, ValueError):
-                conn.send(CMD_STEP)
+                conn.send(group)
 
     def wait(self, timeout: float | None) -> list[Ready | Crashed]:
         """Block up to ``timeout`` seconds for records, replacing dead workers.
 
-        Returns one ``Ready`` per record received and one ``Crashed`` per worker death.
+        Returns one ``Ready`` per record received and, when a worker dies, one
+        ``Crashed`` for each environment it hosted.
         The replacement's own ``Ready`` arrives in a later call. The list can be empty
         before the timeout, when a worker finished starting but none finished a step.
         """
         events: list[Ready | Crashed] = []
-        for conn in wait([self._wake_recv, *self._warming, *self._conn_to_slot], timeout):
+        for conn in wait([self._wake_recv, *self._warming, *self._conn_to_worker], timeout):
             if conn is self._wake_recv:
                 self._on_wake()
                 continue
             if conn in self._warming:
                 self._on_warm(conn)  # type: ignore[arg-type]
                 continue
-            slot = self._conn_to_slot[conn]  # type: ignore[index]
+            index = self._conn_to_worker[conn]  # type: ignore[index]
             try:
-                record: StepRecord = conn.recv()  # type: ignore[union-attr]
-            except (EOFError, OSError, ConnectionResetError):
-                events.append(self._recover(slot, "worker process exited without a record"))
+                records: list[StepRecord] = conn.recv()  # type: ignore[union-attr]
+            except (EOFError, OSError):
+                events += self._recover(index, "worker process exited without a record")
                 continue
-            if record.kind == "error":
-                events.append(self._recover(slot, record.message))
-                continue
-            events.append(self._account(slot, record))
+            for record in records:
+                if record.kind == "error":
+                    events += self._recover(index, record.message, record.slot)
+                else:
+                    events.append(self._account(record.slot, record))
         return events
 
     def drain(self) -> list[Ready | Crashed]:
@@ -327,17 +358,32 @@ class EnvPool:
             s.checkpoint = record.checkpoint
         return Ready(slot, record)
 
-    def _recover(self, slot: int, message: str) -> Crashed:
-        s = self._slots[slot]
+    def _recover(self, index: int, message: str, culprit: int | None = None) -> list[Crashed]:
+        w = self._workers[index]
         self.crashes += 1
-        assert s.process is not None and s.conn is not None
+        assert w.process is not None and w.conn is not None
         # Never join here: the other environments and the policy are waiting on this thread.
-        s.process.terminate()
-        self._dead = [p for p in self._dead if p.is_alive()] + [s.process]
-        del self._conn_to_slot[s.conn]
-        s.conn.close()
-        s.process, s.conn = None, None
-        s.failures_without_progress += 1
+        w.process.kill()
+        self._dead = [p for p in self._dead if p.is_alive()] + [w.process]
+        del self._conn_to_worker[w.conn]
+        w.conn.close()
+        w.process, w.conn = None, None
+        if culprit is None:
+            running = int(self._progress.array[index, 0])
+            # Killed from outside while idle: nobody is to blame, count it once.
+            culprit = running if running in w.slots else w.slots[0]
+        self._progress.array[index, 0] = IDLE
+        events = [self._interrupt(slot, slot == culprit, message) for slot in w.slots]
+        self._waiting.append(index)
+        self._assign()
+        self._launch_requests.put(True)
+        return events
+
+    def _interrupt(self, slot: int, at_fault: bool, message: str) -> Crashed:
+        """Decide how one environment of a dead worker continues."""
+        s = self._slots[slot]
+        if at_fault:
+            s.failures_without_progress += 1
         if s.failures_without_progress > self.max_failures_without_progress:
             raise RuntimeError(
                 f"slot {slot} died {s.failures_without_progress} times in a row without "
@@ -345,20 +391,16 @@ class EnvPool:
             )
         episode_in_progress = s.episode_index
         s.life += 1
-        if s.checkpoint is not None:
+        resumed = s.checkpoint is not None
+        lost = not resumed and s.steps_in_episode > 0
+        if resumed:
             self.resumes += 1
-            resumed, lost = True, False
         else:
-            resumed = False
-            lost = s.steps_in_episode > 0
-            if lost:
-                s.episode_index += 1
+            s.episode_index += lost
             s.steps_in_episode = 0
-        self._waiting.append(slot)
-        self._assign()
-        self._launch_requests.put(True)
         return Crashed(
             slot=slot,
+            at_fault=at_fault,
             resumed=resumed,
             lost_episode=lost,
             episode_index=episode_in_progress,
