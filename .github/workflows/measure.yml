@@ -6,9 +6,14 @@ on:
       minutes:
         description: length of each long run
         default: "20"
+      tables:
+        description: also run the short measurements
+        type: boolean
+        default: true
 
 jobs:
   tables:
+    if: inputs.tables
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
