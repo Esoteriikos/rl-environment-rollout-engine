@@ -1,0 +1,5 @@
+step_timeout_s,hangs_ended,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+none,0,210.0,0.1941,1.12,0.747,8.739,20.3,15.01,1,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+2.0,24,680.6,0.5877,1.24,0.163,4.608,9.2,15.0,1,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.5,30,998.8,0.7247,1.49,0.105,3.089,5.7,15.0,1,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.1,32,1111.8,0.7578,1.58,0.103,2.851,7.3,15.0,1,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8

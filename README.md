@@ -2,6 +2,11 @@
 
 A Python library and command line tool that runs Gymnasium environments in parallel processes and keeps a PyTorch policy on a CUDA GPU supplied with batches. It answers one question: how many environment steps per second can one machine deliver to a learner when environments are slow and uneven, and does the learner ever wait?
 
+- **Batches from whichever environments are ready.** An adaptive rule learns how long each environment takes and what a policy batch costs, and decides when to stop waiting.
+- **Continues episodes through crashes and hangs.** Another process picks up from the last checkpoint, and no step is written twice or skipped.
+- **Checks its own data.** `rollout verify` reads a replay from disk and looks for repeated steps, gaps and index rows that disagree with the data. It also works on a replay whose collector was killed.
+- **Takes your own PyTorch module and Gymnasium environment**, with `Box` or discrete observations and actions, passed between processes in shared memory.
+
 ## Quickstart
 
 You need Python 3.12 or newer, [uv](https://docs.astral.sh/uv/) and an NVIDIA GPU with a CUDA 12.6 or newer driver.
@@ -46,36 +51,53 @@ if __name__ == "__main__":
     episodes = ReplayReader("runs/mine").episodes()
 ```
 
+Check a replay for repeated steps, gaps and damaged index rows:
+
+```bash
+uv run --extra cuda rollout verify runs/mine
+```
+
 Tests: `uv run --extra cuda pytest`.
 
 ## Results
 
-One command produces every row and writes `results/compare.csv`, with the GPU, library versions and commit on each line:
+**Steps per second against `AsyncVectorEnv`.** 16 CartPole-v1 environments with 5 ms of added delay per step on average, and a stand-in policy that takes a set time per batch. Skew is the ratio between the slowest and the fastest environment's delay. Each number is the median of three runs of 5 seconds.
+
+| Policy time per batch | Skew | `AsyncVectorEnv` | Fixed rule (8 ready or 5 ms) | Adaptive rule | Adaptive against `AsyncVectorEnv` |
+|---|---|---|---|---|---|
+| 1 ms | 1 | 1,233 | 1,844 | 2,201 | 1.79x |
+| 1 ms | 4 | 1,034 | 2,004 | 2,382 | 2.30x |
+| 1 ms | 16 | 786 | 2,513 | 2,828 | 3.60x |
+| 4 ms | 1 | 998 | 1,303 | 1,355 | 1.36x |
+| 4 ms | 4 | 861 | 1,316 | 1,382 | 1.60x |
+| 4 ms | 16 | 694 | 1,381 | 1,428 | 2.06x |
+| 10 ms | 1 | 733 | 732 | 778 | 1.06x |
+| 10 ms | 4 | 659 | 722 | 776 | 1.18x |
+| 10 ms | 16 | 553 | 706 | 831 | 1.50x |
 
 ```bash
-uv run --extra cuda rollout compare --env CartPole-v1 --num-envs 16 --skews 1 2 4 8 16 --delay-mean 5 --seconds 20 --repeats 3
+uv sync --group dev
+uv run python benchmarks/measure.py rule --seed 0 --out results/rule-0.csv
 ```
 
-It takes about 20 minutes. Skew is the ratio between the slowest and the fastest environment's added delay. The average delay is 5 ms at every skew. To produce a single row, pass one value to `--skews`.
+**Recovery over long runs.** 16 environments, skew 16, two environments per worker, 20 minutes each. `rollout verify` then read every row back from disk.
 
-Add `--rllib` to measure Ray RLlib's sampler as well, after `uv sync --extra cuda --extra rllib`. RLlib steps the same environments in lockstep and brings its own network of the same width and depth.
-
-Fast, even environments are the case where lockstep stepping should win:
+| Run | Steps collected | Worker crashes | Hung workers replaced | Episodes resumed | Repeated or missing steps |
+|---|---|---|---|---|---|
+| More than four crashes per second | 2,536,087 | 5,310 | 0 | 10,620 | 0 |
+| Occasional crashes and hangs | 2,712,539 | 274 | 57 | 662 | 0 |
 
 ```bash
-uv run --extra cuda rollout compare --num-envs 16 --skews 1 --delay-mean 0 --out results/compare-fast.csv
+uv run python benchmarks/measure.py soak --scenario crash-storm --minutes 20 --out results/soak-crash-storm.json
 ```
 
-| Skew | `AsyncVectorEnv` steps/s | This engine, lockstep, steps/s | This engine steps/s | `AsyncVectorEnv` policy busy | This engine policy busy | Hardware | Commit |
-|---|---|---|---|---|---|---|---|
-| 1 | | | | | | | |
-| 2 | | | | | | | |
-| 4 | | | | | | | |
-| 8 | | | | | | | |
-| 16 | | | | | | | |
-| 1, no added delay | | | | | | | |
+**Hung environments.** With 8 environments and a 0.2% chance per step of never returning, `--step-timeout 0.1` delivered 1,096 steps/s over a 15 second run, against 218 without a time limit (`measure.py timeout`).
 
-The lockstep column is this engine told to wait for every environment. Its gap to `AsyncVectorEnv` is the cost of checkpoints and bookkeeping. Its gap to the next column is what the batching rule brings.
+**Fast environments.** 16 CartPole-v1 environments with no added delay delivered 15,678 steps/s with `--envs-per-worker 4 --checkpoint-every 16`, against 13,804 from `AsyncVectorEnv`, with a stand-in policy that takes a fixed 0.2 ms per batch (`measure.py fast`).
+
+**Many environments on a small machine.** 256 environments with 20 ms of average delay ran in 256 processes on 4 threads and delivered 6,955 steps/s (`measure.py limits`). For fast environments, 16 per process brought 32 environments from 716 MB of worker memory to 84 MB and from 7,523 to 10,086 steps/s (`measure.py workers`).
+
+Hardware for all of the above: GitHub-hosted `ubuntu-latest` runners, 4 threads, AMD EPYC or Intel Xeon. Python 3.13, Gymnasium 1.2.2. Delays, crashes and hangs are injected by `rollout.faults`. The processor and commit are on every row in [`results/`](results/), and [the write-up](docs/writeup.md) has the full tables, with every setting that was measured.
 
 ## Design
 
@@ -83,7 +105,7 @@ The lockstep column is this engine told to wait for every environment. Its gap t
 
 **Batching.** The adaptive rule measures how long each environment takes to step and what a policy batch costs. When some environments are ready, it predicts when the others will finish and compares two choices: run now, and let later finishers wait for the batch to end, or hold until the next few arrive, and let the ready ones wait. It takes whichever makes environments wait less in total, and never holds for longer than one batch takes. A fixed rule, with a minimum batch and a maximum wait, is available through `--min-batch` and `--max-wait`.
 
-**Recovery.** After every `checkpoint_every` steps a worker sends a pickled copy of its environment, random generator included. If the process dies, another one continues from that copy. Steps newer than the last checkpoint stay in memory until a checkpoint covers them, so a crash discards only steps that will be done again. An environment that cannot be pickled starts its next episode instead, and the partial one is indexed with `end_reason: "crash"`.
+**Recovery.** After every `checkpoint_every` steps a worker sends a pickled copy of its environment, random generator included. If the process dies, another one continues from that copy. Steps newer than the last checkpoint stay in memory until a checkpoint covers them, so a crash discards only steps that will be done again. A step that passes `--step-timeout` has its process ended and follows the same path. Set it above the slowest step that a working environment takes. An environment that cannot be pickled starts its next episode instead, and the partial one is indexed with `end_reason` `crash` or `hang`.
 
 **Not stopping for a crash.** Starting a Python process with its imports takes seconds. A background thread does it, spare processes wait already warm, and the collector never waits for a process to start or exit.
 
@@ -92,15 +114,9 @@ The lockstep column is this engine told to wait for every environment. Its gap t
 **Rejected:**
 
 - Writing steps at once and deleting them after a crash. Holding them back keeps files append-only.
-- Several environments per process. One crash would then cost several episodes.
+- Starting a replacement process at the moment of a crash. The collector would stop while it starts.
 - Copying observations through pipes. Large observations would be serialised twice per step.
 
-## Limits
+## Licence
 
-- When environments are fast and even, lockstep stepping is close to the best possible, and the checkpoints here are extra work. `--checkpoint-every` lowers that cost in exchange for more repeated steps after a crash.
-- Batches favour fast environments, so they contribute more steps than slow ones. A learner that needs equal shares has to resample by `env_id`.
-- Resuming exactly depends on pickling capturing the whole environment. State held outside the Python object, such as a connection to a simulator server, is not restored.
-- An environment that hangs without exiting is not detected. It holds its slot until the run ends.
-- If crashes come faster than replacements start, slots stay empty until one is warm. `--spares` sets how many are kept ready.
-- Observations must be `Box` or discrete arrays, and `CudaPolicy` handles `Discrete` and `Box` actions. Action log-probabilities are not stored.
-- One machine, one policy. There is no multi-node mode.
+MIT, see [LICENSE](LICENSE).

@@ -1,0 +1,11 @@
+delay_ms,envs_per_worker,processes,workers_memory_mb,collector_memory_mb,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+0.0,1,33,717,25,8103.5,0.4566,28.38,2.07,2.739,8.2,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,2,17,382,26,8787.6,0.4657,31.2,1.911,2.479,3.1,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,4,9,213,27,9458.1,0.4947,31.83,1.695,2.029,2.4,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,8,5,128,28,9975.6,0.5238,31.64,1.474,1.873,2.3,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,16,3,84,30,10086.0,0.5377,30.77,1.416,1.662,1.9,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,1,33,717,26,4337.2,0.7898,6.35,0.304,0.462,3.7,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,2,17,382,26,3017.8,0.865,3.83,0.163,0.298,3.4,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,4,9,213,27,1512.3,0.8491,1.88,0.107,1.534,3.1,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,8,5,128,28,748.7,0.6541,1.2,0.114,3.414,5.3,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,16,3,84,30,373.1,0.3811,1.03,1.256,6.605,10.9,5.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8

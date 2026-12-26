@@ -1,0 +1,70 @@
+{
+  "scenario": "restart-with-loss",
+  "minutes": 20.0,
+  "crash_prob": 0.0001,
+  "hang_prob": 2e-05,
+  "num_envs": 16,
+  "rule": "adaptive, batch cost 1.04 ms + 36 us per item",
+  "startup_time": 0.6419706950000013,
+  "wall_time": 1200.000515008,
+  "env_steps": 1974203,
+  "steps_redone": 0,
+  "policy_busy_time": 896.851035732088,
+  "learner_wait_time": 303.14941917391207,
+  "batches": 832451,
+  "episodes_completed": 62941,
+  "episodes_lost": 468,
+  "episodes_incomplete": 16,
+  "crashes": 242,
+  "hangs": 35,
+  "resumes": 0,
+  "steps_per_second": 1645.1684606042345,
+  "policy_utilisation": 0.7473755423564206,
+  "batch_size": {
+    "count": 832451,
+    "mean": 2.3721552379659583,
+    "p50": 2.0137527074704766,
+    "p95": 4.953032424395115,
+    "p99": 6.0496474644129465,
+    "max": 16
+  },
+  "learner_wait": {
+    "count": 832451,
+    "mean": 0.00036416488078446906,
+    "p50": 0.00023877234293696414,
+    "p95": 0.0010917209222795108,
+    "p99": 0.002334400887529133,
+    "max": 0.02102800800003024
+  },
+  "env_step_time": {
+    "count": 1974203,
+    "mean": 0.0029950134608637056,
+    "p50": 0.0013603680375478928,
+    "p95": 0.010673406553522925,
+    "p99": 0.025222974835227212,
+    "max": 0.5656598180000287
+  },
+  "restart_latency": {
+    "count": 484,
+    "mean": 0.005712596533057432,
+    "p50": 0.005628006414404065,
+    "p95": 0.006874062557496248,
+    "p99": 0.010462058943426795,
+    "max": 0.017360112000005756
+  },
+  "replay_rows": 1974203,
+  "replay_episodes": 63425,
+  "replay_end_reasons": {
+    "terminated": 62941,
+    "crash": 400,
+    "hang": 68,
+    "incomplete": 16
+  },
+  "replay_problems": [],
+  "cpu": "AMD EPYC 7763 64-Core Processor",
+  "cpu_count": 4,
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "python": "3.13.18",
+  "gymnasium": "1.2.2",
+  "commit": "bea201c"
+}

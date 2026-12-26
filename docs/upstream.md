@@ -2,9 +2,9 @@
 
 ## Gymnasium: `AsyncVectorEnv.close(terminate=True)` leaves workers running when the first worker died
 
-**Seen on** Gymnasium 1.4.0, Python 3.13, Windows 11. Found while writing the comparison in `src/rollout/compare.py`.
+**Seen on** Gymnasium 1.4.0 with Python 3.13, on Windows 11 and on Ubuntu (GitHub-hosted runner). Found while writing the comparison in `src/rollout/compare.py`.
 
-**What happens.** A worker process dies during `step`, for example from a crash in native code. `step` raises `EOFError`. The caller then calls `close(terminate=True)`. If the dead worker is the first one and the others have finished their step, `close` raises `BrokenPipeError` and the other workers keep running.
+**What happens.** A worker process dies during `step`, for example from a crash in native code. `step` raises `EOFError`. The caller then calls `close(terminate=True)`. If the dead worker is the first one and the others have finished their step, `close` raises `BrokenPipeError` on Windows or `EOFError` on Linux, and the other workers keep running.
 
 **Why.** `close_extras` first waits for the pending call:
 
