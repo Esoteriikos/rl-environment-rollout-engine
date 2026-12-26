@@ -1,0 +1,9 @@
+checkpoint_every,crash_prob,crashes,steps_redone,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+1,0.0,0,0,6125.0,0.5186,15.96,1.256,1.662,4.3,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+1,0.0002,5,0,5858.0,0.5068,15.6,1.207,3.483,5.7,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+4,0.0,0,0,7719.5,0.6504,15.98,0.587,1.416,1.9,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+4,0.0002,7,30,7021.4,0.6002,15.84,0.859,2.58,4.2,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+16,0.0,0,0,8454.0,0.7109,16.0,0.462,1.231,1.6,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+16,0.0002,8,179,7521.4,0.6492,15.91,0.553,2.739,5.7,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+64,0.0,0,0,8732.2,0.7336,16.0,0.453,2.112,2.4,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+64,0.0002,8,1196,7793.6,0.6795,15.95,0.5,2.198,4.3,5.0,2,INTEL(R) XEON(R) PLATINUM 8573C,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8

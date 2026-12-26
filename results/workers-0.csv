@@ -1,0 +1,11 @@
+delay_ms,envs_per_worker,processes,workers_memory_mb,collector_memory_mb,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+0.0,1,33,716,25,7522.8,0.4792,23.69,1.764,3.553,5.3,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,2,17,382,26,9407.3,0.5014,30.92,1.534,2.685,5.4,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,4,9,213,27,10617.4,0.5543,31.82,1.307,1.95,3.1,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,8,5,128,28,11309.2,0.5869,31.97,1.114,1.596,1.9,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.0,16,3,84,30,11392.0,0.5893,31.97,1.092,1.503,1.8,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,1,33,717,26,4294.4,0.8002,6.14,0.275,0.5,4.3,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,2,17,381,26,3031.2,0.8823,3.75,0.136,0.363,3.4,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,4,9,213,27,1526.9,0.8661,1.85,0.086,1.388,3.3,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,8,5,128,28,759.6,0.6772,1.17,0.086,3.151,5.4,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+5.0,16,3,84,30,384.8,0.393,1.02,1.281,6.474,10.3,5.0,0,AMD EPYC 9V45 96-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8

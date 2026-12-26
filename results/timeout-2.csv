@@ -1,0 +1,5 @@
+step_timeout_s,hangs_ended,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+none,0,218.5,0.1869,1.22,0.491,8.23,24.0,15.01,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+2.0,21,737.0,0.6036,1.31,0.154,4.608,8.9,15.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.5,26,1006.3,0.722,1.51,0.126,2.909,5.7,15.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+0.1,29,1096.4,0.7451,1.6,0.123,2.909,5.9,15.0,2,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8

@@ -1,0 +1,11 @@
+batch_ms,collector,envs_per_worker,checkpoint_every,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+0.2,AsyncVectorEnv,1,none,13044.6,0.439,16.0,0.662,1.231,2.8,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+0.2,engine,1,1,8159.9,0.3282,11.64,0.949,2.07,3.6,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+0.2,engine,1,16,11674.6,0.3987,15.78,0.793,1.207,2.6,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+0.2,engine,4,1,11099.0,0.4097,13.14,0.842,0.988,1.5,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+0.2,engine,4,16,15365.5,0.5249,15.54,0.426,1.183,1.7,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+1.0,AsyncVectorEnv,1,none,7076.0,0.5945,16.0,0.894,1.565,3.5,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+1.0,engine,1,1,4916.4,0.4237,15.65,1.8,2.529,3.1,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+1.0,engine,1,16,6843.6,0.5778,15.94,0.949,1.629,2.4,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+1.0,engine,4,1,6908.1,0.5816,15.98,0.93,1.416,1.6,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0
+1.0,engine,4,16,8437.7,0.7094,15.99,0.462,1.256,1.6,5.0,2,AMD EPYC 9V74 80-Core Processor,4,Linux-7.0.0-1024-azure-x86_64-with-glibc2.43,3.13.18,1.2.2,e6d5aa0

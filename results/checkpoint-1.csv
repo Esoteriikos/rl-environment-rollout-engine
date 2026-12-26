@@ -1,0 +1,9 @@
+checkpoint_every,crash_prob,crashes,steps_redone,steps_per_second,policy_busy,mean_batch,wait_p50_ms,wait_p99_ms,wait_max_ms,seconds,seed,cpu,cpu_count,platform,python,gymnasium,commit
+1,0.0,0,0,6921.0,0.584,15.97,0.968,1.444,2.0,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+1,0.0002,11,0,6116.8,0.5343,15.42,1.008,3.28,6.3,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+4,0.0,0,0,8400.4,0.7046,16.0,0.599,1.092,1.7,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+4,0.0002,12,61,7397.1,0.6374,15.78,0.703,3.553,6.8,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+16,0.0,0,0,9153.4,0.7665,16.0,0.342,1.136,1.5,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+16,0.0002,13,410,7976.0,0.6962,15.78,0.453,3.483,6.2,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+64,0.0,0,0,9332.2,0.7809,16.0,0.329,1.596,1.8,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
+64,0.0002,13,1435,7844.8,0.707,15.69,0.394,3.625,8.5,5.0,1,Intel(R) Xeon(R) 6975P-C,4,Linux-7.0.0-1021-aws-x86_64-with-glibc2.43,3.13.18,1.2.2,38b2dc8
