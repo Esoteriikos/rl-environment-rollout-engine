@@ -1,4 +1,4 @@
-"""Command line entry point: ``rollout run`` and ``rollout compare``."""
+"""Command line entry point: ``rollout run``, ``rollout verify`` and ``rollout compare``."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from rollout.faults import FaultConfig
 from rollout.pool import EnvPool, space_shape_dtype
 from rollout.replay import ReplayWriter
 from rollout.rule import AdaptiveRule, BatchRule, FixedRule
+from rollout.verify import verify_replay
 
 if TYPE_CHECKING:
     from rollout.policy import Policy
@@ -94,6 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="collect steps and write a replay directory")
     add_run_args(run)
+    check = sub.add_parser("verify", help="check a replay directory for gaps and repeats")
+    check.add_argument("replay", help="directory written by rollout run")
     comp = sub.add_parser("compare", help="measure against Gymnasium's AsyncVectorEnv")
     add_compare_args(comp)
     return parser
@@ -240,6 +243,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run":
         return run_command(args)
+    if args.command == "verify":
+        report = verify_replay(args.replay)
+        print(report)
+        return 0 if report.ok else 1
     if args.command == "compare":
         return compare_command(args)
     parser.error(f"unknown command {args.command}")

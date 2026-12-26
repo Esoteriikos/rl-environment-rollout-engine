@@ -4,24 +4,53 @@ it waited, and how many episodes were lost."""
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, field
+import math
+from collections import Counter
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 
+class Histogram:
+    """Count, mean and maximum exactly, percentiles to about 1%, in constant memory.
 
-def _summary(values: list[float]) -> dict[str, float]:
-    if not values:
-        return {"count": 0, "mean": 0.0, "p50": 0.0, "p95": 0.0, "max": 0.0}
-    a = np.asarray(values, dtype=np.float64)
-    return {
-        "count": int(a.size),
-        "mean": float(a.mean()),
-        "p50": float(np.percentile(a, 50)),
-        "p95": float(np.percentile(a, 95)),
-        "max": float(a.max()),
-    }
+    A run of a day takes hundreds of millions of samples, so they cannot be kept.
+    """
+
+    def __init__(self, width: float = 0.02) -> None:
+        self._width = width  # of a bucket, in natural log units
+        self._buckets: Counter[int | None] = Counter()  # None holds zero and below
+        self.count = 0
+        self.total = 0.0
+        self.max = 0.0
+
+    def add(self, value: float) -> None:
+        self.count += 1
+        self.total += value
+        self.max = max(self.max, value)
+        self._buckets[round(math.log(value) / self._width) if value > 0 else None] += 1
+
+    @property
+    def mean(self) -> float:
+        return self.total / self.count if self.count else 0.0
+
+    def percentile(self, q: float) -> float:
+        left = q / 100 * self.count
+        for bucket in sorted(self._buckets, key=lambda b: -math.inf if b is None else b):
+            left -= self._buckets[bucket]
+            if left <= 0:
+                return 0.0 if bucket is None else min(math.exp(bucket * self._width), self.max)
+        return self.max
+
+    def summary(self) -> dict[str, float]:
+        return {
+            "count": self.count,
+            "mean": self.mean,
+            "p50": self.percentile(50),
+            "p95": self.percentile(95),
+            "p99": self.percentile(99),
+            "max": self.max,
+        }
 
 
 @dataclass
@@ -35,16 +64,16 @@ class Metrics:
     policy_busy_time: float = 0.0
     learner_wait_time: float = 0.0
     batches: int = 0
-    batch_sizes: list[int] = field(default_factory=list, repr=False)
-    waits: list[float] = field(default_factory=list, repr=False)
-    env_step_times: list[float] = field(default_factory=list, repr=False)
+    batch_sizes: Histogram = field(default_factory=Histogram, repr=False)
+    waits: Histogram = field(default_factory=Histogram, repr=False)
+    env_step_times: Histogram = field(default_factory=Histogram, repr=False)
     episodes_completed: int = 0
     episodes_lost: int = 0
     episodes_incomplete: int = 0
     crashes: int = 0
     hangs: int = 0
     resumes: int = 0
-    restart_latencies: list[float] = field(default_factory=list, repr=False)
+    restart_latencies: Histogram = field(default_factory=Histogram, repr=False)
 
     @property
     def steps_per_second(self) -> float:
@@ -56,19 +85,21 @@ class Metrics:
 
     @property
     def mean_batch_size(self) -> float:
-        return float(np.mean(self.batch_sizes)) if self.batch_sizes else 0.0
+        return self.batch_sizes.mean
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
-        for k in ("batch_sizes", "waits", "env_step_times", "restart_latencies"):
-            d.pop(k)
+        d = {
+            f.name: value
+            for f in fields(self)
+            if not isinstance(value := getattr(self, f.name), Histogram)
+        }
         d.update(
             steps_per_second=self.steps_per_second,
             policy_utilisation=self.policy_utilisation,
-            batch_size=_summary([float(b) for b in self.batch_sizes]),
-            learner_wait=_summary(self.waits),
-            env_step_time=_summary(self.env_step_times),
-            restart_latency=_summary(self.restart_latencies),
+            batch_size=self.batch_sizes.summary(),
+            learner_wait=self.waits.summary(),
+            env_step_time=self.env_step_times.summary(),
+            restart_latency=self.restart_latencies.summary(),
         )
         return d
 

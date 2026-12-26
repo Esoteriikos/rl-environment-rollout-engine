@@ -69,13 +69,13 @@ def run_async_vector_env(
         m.startup_time = start - t0
         while free_at - start < seconds:
             begin = time.perf_counter()
-            m.waits.append(begin - free_at)
+            m.waits.add(begin - free_at)
             m.learner_wait_time += begin - free_at
             actions = policy.act(obs)
             free_at = time.perf_counter()
             m.policy_busy_time += free_at - begin
             m.batches += 1
-            m.batch_sizes.append(num_envs)
+            m.batch_sizes.add(num_envs)
             obs, _, terminated, truncated, _ = envs.step(actions)
             m.env_steps += num_envs
             m.episodes_completed += int((terminated | truncated).sum())

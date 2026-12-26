@@ -13,6 +13,7 @@ from rollout.faults import FaultConfig
 from rollout.pool import Crashed, EnvPool, space_shape_dtype
 from rollout.replay import ReplayReader, ReplayWriter
 from rollout.rule import AdaptiveRule, FixedRule
+from rollout.verify import verify_replay
 
 FIELDS = ("obs", "next_obs", "action", "reward", "terminated", "truncated", "step")
 
@@ -27,6 +28,8 @@ def collect(
         writer = ReplayWriter(path, *obs, *space_shape_dtype(pool.action_space), chunk_steps=64)
         policy = policy or LinearPolicy(obs[0][0], int(pool.action_space.n))
         metrics = Collector(pool, policy, writer, total_steps=steps, rule=rule).run()
+    report = verify_replay(path)
+    assert report.ok, report
     return metrics, ReplayReader(path).episodes()
 
 
