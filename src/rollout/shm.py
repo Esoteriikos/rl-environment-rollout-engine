@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import sys
 from dataclasses import dataclass
 from multiprocessing import shared_memory
 
@@ -44,15 +43,9 @@ class SharedArray:
 
     @classmethod
     def attach(cls, spec: SharedSpec) -> SharedArray:
-        if sys.version_info >= (3, 13):
-            shm = shared_memory.SharedMemory(name=spec.name, track=False)
-        else:  # pragma: no cover - exercised on 3.12 in CI
-            shm = shared_memory.SharedMemory(name=spec.name)
-            if sys.platform != "win32":
-                # The creator unlinks; stop the tracker in this process from doing it too.
-                from multiprocessing import resource_tracker
-
-                resource_tracker.unregister(shm._name, "shared_memory")  # type: ignore[attr-defined]
+        # Spawned workers share the creator's resource tracker, which holds one entry per
+        # block. The creator's unlink clears it, so an attaching process must not.
+        shm = shared_memory.SharedMemory(name=spec.name)
         return cls(shm, spec, owner=False)
 
     def close(self) -> None:

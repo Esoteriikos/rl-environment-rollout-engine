@@ -3,7 +3,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from rollout.envs import make_counter_env, make_unpicklable_env
+from doubles import make_counter_env, make_unpicklable_env
 from rollout.faults import FaultConfig
 from rollout.pool import Crashed, EnvPool, Ready
 
