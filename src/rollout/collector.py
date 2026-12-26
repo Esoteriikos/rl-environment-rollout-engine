@@ -89,13 +89,13 @@ class Collector:
                 batch_start = time.perf_counter()
                 wait = batch_start - policy_free_at
                 m.learner_wait_time += wait
-                m.waits.append(wait)
+                m.waits.add(wait)
                 obs = pool.observations(slots)
                 actions = self.policy.act(obs)
                 policy_free_at = time.perf_counter()
                 m.policy_busy_time += policy_free_at - batch_start
                 m.batches += 1
-                m.batch_sizes.append(len(slots))
+                m.batch_sizes.add(len(slots))
                 sent_at = time.perf_counter()
                 for i, slot in enumerate(slots):
                     self._last_obs[slot] = obs[i]
@@ -155,13 +155,13 @@ class Collector:
     def _on_ready(self, slot: int, rec: StepRecord, now: float) -> None:
         self._checkpointable[slot] = rec.checkpointable
         if slot in self._crashed_at:
-            self.metrics.restart_latencies.append(now - self._crashed_at.pop(slot))
+            self.metrics.restart_latencies.add(now - self._crashed_at.pop(slot))
         self._ready[slot] = rec.finished
 
     def _on_step(self, slot: int, rec: StepRecord) -> None:
         pool = self.pool
         m = self.metrics
-        m.env_step_times.append(rec.env_time)
+        m.env_step_times.add(rec.env_time)
         next_obs = pool.final_observation(slot) if rec.done else pool.observations([slot])[0]
         last_obs = self._last_obs[slot]
         last_action = self._last_action[slot]

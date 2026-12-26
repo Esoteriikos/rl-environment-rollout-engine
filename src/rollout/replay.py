@@ -5,12 +5,16 @@ Layout of a replay directory::
     meta.json                  spaces, chunk size, totals (written on close)
     episodes.jsonl             one row per episode: id, env, index, length, return, reason
     chunks/000000/obs.npy      one .npy memmap per field, ``chunk_steps`` rows each
-    chunks/000000/chunk.json   how many rows of this chunk are filled
+    chunks/000000/chunk.json   how many rows are filled (written when the chunk is done)
 
 Rows of different environments interleave; ``episode_id`` and ``step`` tie them back
 together. ``end_reason`` is ``terminated``, ``truncated``, ``crash`` or ``hang`` (the
 worker died or was stopped, and the episode could not resume), or ``incomplete``
 (collection stopped mid-episode).
+
+A collector that is killed leaves no ``meta.json`` and no ``chunk.json`` for its last
+chunk. Its rows are still readable: ``written`` is set last in each row, and the reader
+stops at the first row without it.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ FIELDS_FIXED: dict[str, np.dtype] = {
     "episode_id": np.dtype(np.int64),
     "episode_index": np.dtype(np.int64),
     "step": np.dtype(np.int32),
+    "written": np.dtype(np.bool_),
 }
 
 
@@ -97,8 +102,8 @@ class ReplayWriter:
     def _close_chunk(self) -> None:
         if not self._cur:
             return
-        for mm in self._cur.values():
-            mm.flush()
+        # No flush: that waits for the disk, and the policy would wait with it. The pages
+        # belong to the operating system already and outlive this process.
         d = self.path / "chunks" / f"{self._chunk_idx:06d}"
         (d / "chunk.json").write_text(json.dumps({"filled": self._filled}), encoding="utf-8")
         self._cur = {}
@@ -122,6 +127,7 @@ class ReplayWriter:
         c["episode_id"][i] = episode_id
         c["episode_index"][i] = t.episode_index
         c["step"][i] = t.step
+        c["written"][i] = True
         self._filled += 1
         self.rows += 1
         return self.rows - 1
@@ -147,6 +153,7 @@ class ReplayWriter:
             "end_reason": end_reason,
         }
         self._episodes_file.write(json.dumps(row) + "\n")
+        self._episodes_file.flush()
         self.episodes += 1
 
     def close(self) -> None:
@@ -178,12 +185,26 @@ class ReplayWriter:
 class ReplayReader:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
+        self.closed = (self.path / "meta.json").exists()
         self.chunk_dirs = sorted(p for p in (self.path / "chunks").iterdir() if p.is_dir())
+        self._filled = [self._count(d) for d in self.chunk_dirs]
+
+    @staticmethod
+    def _count(chunk: Path) -> int:
+        done = chunk / "chunk.json"
+        if done.exists():
+            return int(json.loads(done.read_text(encoding="utf-8"))["filled"])
+        try:
+            written = np.load(chunk / "written.npy", mmap_mode="r")
+        except (OSError, ValueError, EOFError):
+            return 0  # killed while the files of this chunk were being created
+        return len(written) if written.all() else int(np.argmin(written))
 
     def field(self, name: str) -> np.ndarray:
         parts = []
-        for d in self.chunk_dirs:
-            filled = json.loads((d / "chunk.json").read_text(encoding="utf-8"))["filled"]
+        for d, filled in zip(self.chunk_dirs, self._filled, strict=True):
+            if not filled:
+                continue
             arr = np.load(d / f"{name}.npy", mmap_mode="r")
             parts.append(np.asarray(arr[:filled]))
         if not parts:
@@ -199,7 +220,8 @@ class ReplayReader:
         if not p.exists():
             return []
         with open(p, encoding="utf-8") as f:
-            return [json.loads(line) for line in f if line.strip()]
+            # A killed collector can leave half a line at the end.
+            return [json.loads(line) for line in f if line.endswith("\n")]
 
     def episodes(self) -> list[dict[str, Any]]:
         """Episodes as dicts of arrays ordered by step, with the index row attached,
