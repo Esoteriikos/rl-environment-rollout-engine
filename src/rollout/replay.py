@@ -8,8 +8,9 @@ Layout of a replay directory::
     chunks/000000/chunk.json   how many rows of this chunk are filled
 
 Rows of different environments interleave; ``episode_id`` and ``step`` tie them back
-together. ``end_reason`` is ``terminated``, ``truncated``, ``crash`` (the worker died
-and the episode could not resume) or ``incomplete`` (collection stopped mid-episode).
+together. ``end_reason`` is ``terminated``, ``truncated``, ``crash`` or ``hang`` (the
+worker died or was stopped, and the episode could not resume), or ``incomplete``
+(collection stopped mid-episode).
 """
 
 from __future__ import annotations

@@ -65,6 +65,30 @@ class UnpicklableEnv(CounterEnv):
         raise TypeError("UnpicklableEnv cannot be pickled")
 
 
+class TrapEnv(CounterEnv):
+    """Crashes at step 5 of every third episode, whatever the action, however often it
+    is resumed: a crash that depends only on the environment's state."""
+
+    def __init__(self) -> None:
+        super().__init__(length=10)
+        self._trap = False
+
+    def reset(self, *, seed=None, options=None):
+        # Episode seeds of one slot are consecutive, so every third one is a trap.
+        assert seed is not None
+        self._trap = seed % 3 == 1
+        return super().reset(seed=seed)
+
+    def step(self, action):
+        if self._trap and self._t == 5:
+            raise RuntimeError("trap")
+        return super().step(action)
+
+
+def make_trap_env() -> gym.Env:
+    return TrapEnv()
+
+
 def make_counter_env(length: int = 20) -> gym.Env:
     return CounterEnv(length=length)
 

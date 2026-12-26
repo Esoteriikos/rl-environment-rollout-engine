@@ -43,6 +43,7 @@ class Metrics:
     episodes_lost: int = 0
     episodes_incomplete: int = 0
     crashes: int = 0
+    hangs: int = 0
     resumes: int = 0
     restart_latencies: list[float] = field(default_factory=list, repr=False)
 
@@ -91,9 +92,10 @@ class Metrics:
             ("learner wait per batch mean / p95 / max (ms)", _trip_ms(d["learner_wait"])),
             ("env step time mean / p95 / max (ms)", _trip_ms(d["env_step_time"])),
             ("episodes completed", f"{self.episodes_completed}"),
-            ("episodes lost to crashes", f"{self.episodes_lost}"),
+            ("episodes lost", f"{self.episodes_lost}"),
             ("episodes incomplete at stop", f"{self.episodes_incomplete}"),
-            ("crashes / resumes", f"{self.crashes} / {self.resumes}"),
+            ("worker failures / of those hung", f"{self.crashes} / {self.hangs}"),
+            ("episodes resumed", f"{self.resumes}"),
             ("steps redone after resume", f"{self.steps_redone}"),
             ("restart latency mean / max (ms)", _pair_ms(d["restart_latency"])),
         ]

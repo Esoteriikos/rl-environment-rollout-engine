@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import multiprocessing as mp
 import queue
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing.connection import Connection, wait
 
 import gymnasium as gym
@@ -35,17 +36,20 @@ class Crashed:
     at_fault:
         this environment was running when the worker died. The other environments of the
         same worker get their own ``Crashed`` with ``at_fault`` False.
+    hung:
+        the worker was stopped because a step ran past the time limit.
     resumed:
         the replacement restored the last checkpoint and will continue the episode.
     lost_episode:
-        the episode that was in progress cannot continue; the replacement starts the
-        next episode. False when nothing of the episode had happened yet.
+        the episode that was in progress is given up; the replacement starts the next
+        one. False when nothing of the episode had happened yet and it can start again.
     episode_index:
         the episode that was in progress when the worker died.
     """
 
     slot: int
     at_fault: bool
+    hung: bool
     resumed: bool
     lost_episode: bool
     episode_index: int
@@ -62,6 +66,7 @@ class _Slot:
     episode_index: int = 0
     steps_in_episode: int = 0
     failures_without_progress: int = 0
+    attempts: int = 0  # failures since the last new checkpoint
 
 
 @dataclass
@@ -69,6 +74,9 @@ class _Worker:
     slots: tuple[int, ...]
     process: mp.process.BaseProcess | None = None
     conn: Connection | None = None
+    starting: bool = False
+    busy: set[int] = field(default_factory=set)
+    busy_since: float = 0.0
 
 
 def space_shape_dtype(space: gym.Space) -> tuple[tuple[int, ...], np.dtype]:
@@ -88,6 +96,12 @@ class EnvPool:
     environments whose steps are short next to the cost of a process and a message. A
     crash interrupts every environment of its worker.
 
+    A step running longer than ``step_timeout`` seconds, reset included, counts as hung and
+    its worker is replaced; ``start_timeout`` does the same while environments are built.
+    An episode that fails ``max_attempts`` times without reaching a new checkpoint is
+    given up, because a crash that depends only on the environment's state would repeat
+    after every resume.
+
     Observations and actions live in shared memory indexed by slot; only step records
     cross the pipes. ``wait`` returns whichever slots have finished, and transparently
     restarts any worker that has died, reporting the crash as an event so the caller
@@ -104,6 +118,9 @@ class EnvPool:
         checkpoint_every: int = 1,
         envs_per_worker: int = 1,
         spares: int = 1,
+        step_timeout: float | None = None,
+        start_timeout: float | None = 120.0,
+        max_attempts: int = 3,
         max_failures_without_progress: int = 10,
     ) -> None:
         if num_envs < 1:
@@ -118,6 +135,9 @@ class EnvPool:
         self.seed = seed
         self.checkpoint_every = checkpoint_every
         self.spares = spares
+        self.step_timeout = step_timeout
+        self.start_timeout = start_timeout
+        self.max_attempts = max_attempts
         self.max_failures_without_progress = max_failures_without_progress
         self._ctx = mp.get_context("spawn")
 
@@ -138,6 +158,8 @@ class EnvPool:
         # One row per worker: the slot it is running (or IDLE), and since when.
         self._progress = SharedArray.create((len(self._workers), 2), np.float64)
         self._conn_to_worker: dict[Connection, int] = {}
+        # No deadline can pass before this, so most calls to wait() skip the check.
+        self._next_check = math.inf
         self.crashes = 0
         self.resumes = 0
         self._started = False
@@ -226,6 +248,8 @@ class EnvPool:
             w = self._workers[index]
             w.process, w.conn = proc, conn
             self._conn_to_worker[conn] = index
+            w.starting = True
+            self._mark_busy(w, w.slots)
 
     def _config(self, index: int) -> WorkerConfig:
         starts = []
@@ -303,9 +327,36 @@ class EnvPool:
             conn = self._workers[index].conn
             if conn is None:
                 raise RuntimeError(f"slots {group} have no worker")
+            self._mark_busy(self._workers[index], group)
             # If the worker is already dead, the next wait() reports the crash.
             with contextlib.suppress(OSError, ValueError):
                 conn.send(group)
+
+    def _mark_busy(self, w: _Worker, slots: Sequence[int]) -> None:
+        now = time.perf_counter()
+        if not w.busy:
+            w.busy_since = now
+        w.busy.update(slots)
+        limit = self.start_timeout if w.starting else self.step_timeout
+        if limit is not None:
+            self._next_check = min(self._next_check, now + limit)
+
+    def _overdue(self) -> list[int]:
+        """Workers past their deadline; also works out when to look again."""
+        now = time.perf_counter()
+        self._next_check = math.inf
+        late = []
+        for index, w in enumerate(self._workers):
+            limit = self.start_timeout if w.starting else self.step_timeout
+            if not w.busy or w.conn is None or limit is None:
+                continue
+            # Each environment of a worker gets the full limit, from when its turn began.
+            deadline = max(w.busy_since, float(self._progress.array[index, 1])) + limit
+            if now >= deadline and not w.conn.poll():
+                late.append(index)
+            else:
+                self._next_check = min(self._next_check, max(deadline, now + 0.001))
+        return late
 
     def wait(self, timeout: float | None) -> list[Ready | Crashed]:
         """Block up to ``timeout`` seconds for records, replacing dead workers.
@@ -313,9 +364,12 @@ class EnvPool:
         Returns one ``Ready`` per record received and, when a worker dies, one
         ``Crashed`` for each environment it hosted.
         The replacement's own ``Ready`` arrives in a later call. The list can be empty
-        before the timeout, when a worker finished starting but none finished a step.
+        before the timeout, when a process finished starting or a deadline was checked.
         """
         events: list[Ready | Crashed] = []
+        if self._next_check < math.inf:
+            left = max(0.0, self._next_check - time.perf_counter())
+            timeout = left if timeout is None else min(timeout, left)
         for conn in wait([self._wake_recv, *self._warming, *self._conn_to_worker], timeout):
             if conn is self._wake_recv:
                 self._on_wake()
@@ -334,6 +388,9 @@ class EnvPool:
                     events += self._recover(index, record.message, record.slot)
                 else:
                     events.append(self._account(record.slot, record))
+        if time.perf_counter() >= self._next_check:
+            for index in self._overdue():
+                events += self._recover(index, "no result within the time limit", hung=True)
         return events
 
     def drain(self) -> list[Ready | Crashed]:
@@ -342,12 +399,17 @@ class EnvPool:
 
     def _account(self, slot: int, record: StepRecord) -> Ready:
         s = self._slots[slot]
+        w = self._workers[s.worker]
+        w.busy.discard(slot)
         if record.kind == "ready":
+            w.starting = bool(w.busy)
             s.checkpointable = record.checkpointable
             s.episode_index = record.episode_index
             s.steps_in_episode = record.step_in_episode
         else:
             s.failures_without_progress = 0
+            if record.checkpoint is not None or not s.checkpointable:
+                s.attempts = 0
             if record.done:
                 s.episode_index = record.episode_index + 1
                 s.steps_in_episode = 0
@@ -358,7 +420,9 @@ class EnvPool:
             s.checkpoint = record.checkpoint
         return Ready(slot, record)
 
-    def _recover(self, index: int, message: str, culprit: int | None = None) -> list[Crashed]:
+    def _recover(
+        self, index: int, message: str, culprit: int | None = None, hung: bool = False
+    ) -> list[Crashed]:
         w = self._workers[index]
         self.crashes += 1
         assert w.process is not None and w.conn is not None
@@ -368,22 +432,24 @@ class EnvPool:
         del self._conn_to_worker[w.conn]
         w.conn.close()
         w.process, w.conn = None, None
+        w.busy.clear()
         if culprit is None:
             running = int(self._progress.array[index, 0])
             # Killed from outside while idle: nobody is to blame, count it once.
             culprit = running if running in w.slots else w.slots[0]
         self._progress.array[index, 0] = IDLE
-        events = [self._interrupt(slot, slot == culprit, message) for slot in w.slots]
+        events = [self._interrupt(slot, slot == culprit, hung, message) for slot in w.slots]
         self._waiting.append(index)
         self._assign()
         self._launch_requests.put(True)
         return events
 
-    def _interrupt(self, slot: int, at_fault: bool, message: str) -> Crashed:
+    def _interrupt(self, slot: int, at_fault: bool, hung: bool, message: str) -> Crashed:
         """Decide how one environment of a dead worker continues."""
         s = self._slots[slot]
         if at_fault:
             s.failures_without_progress += 1
+            s.attempts += 1
         if s.failures_without_progress > self.max_failures_without_progress:
             raise RuntimeError(
                 f"slot {slot} died {s.failures_without_progress} times in a row without "
@@ -391,8 +457,12 @@ class EnvPool:
             )
         episode_in_progress = s.episode_index
         s.life += 1
+        give_up = s.attempts >= self.max_attempts
+        if give_up:
+            s.checkpoint = None
+            s.attempts = 0
         resumed = s.checkpoint is not None
-        lost = not resumed and s.steps_in_episode > 0
+        lost = give_up or (not resumed and s.steps_in_episode > 0)
         if resumed:
             self.resumes += 1
         else:
@@ -401,6 +471,7 @@ class EnvPool:
         return Crashed(
             slot=slot,
             at_fault=at_fault,
+            hung=hung,
             resumed=resumed,
             lost_episode=lost,
             episode_index=episode_in_progress,

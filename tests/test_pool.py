@@ -172,3 +172,13 @@ def test_a_worker_killed_from_outside_is_replaced() -> None:
         ready, crashes = collect_ready(pool, 1)
         assert [(c.slot, c.resumed) for c in crashes] == [(0, True)]
         assert ready[0].slot == 0
+
+
+def test_slow_but_working_environments_are_left_alone() -> None:
+    # Three environments of 0.3 s each share a worker: 0.9 s per round, 0.6 s per step allowed.
+    fault = FaultConfig(delay_mean=0.3)
+    with EnvPool(
+        partial(make_counter_env, length=50), 3, fault=fault, envs_per_worker=3, step_timeout=0.6
+    ) as pool:
+        _, crashes = lockstep(pool, 3)
+    assert not crashes

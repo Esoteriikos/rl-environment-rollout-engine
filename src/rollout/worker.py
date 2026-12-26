@@ -118,7 +118,8 @@ class Arrays:
     def begin(self, slot: int) -> None:
         """Publish which environment is running and since when, so the pool can tell
         which one brought the process down."""
-        self.progress[1] = time.monotonic()
+        # perf_counter reads one system-wide clock here, so processes can compare it.
+        self.progress[1] = time.perf_counter()
         self.progress[0] = slot
 
     def end(self) -> None:
