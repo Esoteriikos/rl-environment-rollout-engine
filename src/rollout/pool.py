@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import multiprocessing as mp
+import queue
+import threading
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from multiprocessing.connection import Connection, wait
@@ -14,7 +17,7 @@ import numpy as np
 
 from rollout.faults import FaultConfig
 from rollout.shm import SharedArray
-from rollout.worker import CMD_CLOSE, CMD_STEP, StepRecord, WorkerConfig, worker_main
+from rollout.worker import CMD_STEP, HELLO, StepRecord, WorkerConfig, worker_main
 
 
 @dataclass
@@ -27,7 +30,7 @@ class Ready:
 
 @dataclass
 class Crashed:
-    """A worker died. A replacement has been started in the same slot.
+    """A worker died. A replacement will take the same slot as soon as one is warm.
 
     resumed:
         the replacement restored the last checkpoint and will continue the episode.
@@ -85,7 +88,6 @@ class EnvPool:
         fault: FaultConfig | None = None,
         seed: int = 0,
         checkpoint_every: int = 1,
-        start_method: str = "spawn",
         spares: int = 1,
         max_failures_without_progress: int = 10,
     ) -> None:
@@ -100,8 +102,7 @@ class EnvPool:
         self.checkpoint_every = checkpoint_every
         self.spares = spares
         self.max_failures_without_progress = max_failures_without_progress
-        self._spare_procs: list[tuple[mp.process.BaseProcess, Connection]] = []
-        self._ctx = mp.get_context(start_method)
+        self._ctx = mp.get_context("spawn")
 
         probe = make_env()
         self.observation_space = probe.observation_space
@@ -117,40 +118,95 @@ class EnvPool:
         self.crashes = 0
         self.resumes = 0
         self._started = False
+        self._closed = False
+
+        # Slots without a worker, and workers on their way to being usable:
+        # launched (by the thread) -> warming (importing) -> warm (ready for a slot).
+        self._waiting: deque[int] = deque()
+        self._launched: deque[tuple[mp.process.BaseProcess, Connection]] = deque()
+        self._warming: dict[Connection, mp.process.BaseProcess] = {}
+        self._warm: deque[tuple[mp.process.BaseProcess, Connection]] = deque()
+        self._dead: list[mp.process.BaseProcess] = []
+        self._failed_launches = 0
+        self._launch_error: Exception | None = None
+        self._launch_requests: queue.SimpleQueue[bool] = queue.SimpleQueue()
+        self._wake_recv, self._wake_send = self._ctx.Pipe(duplex=False)
+        self._launcher = threading.Thread(
+            target=self._launch_loop, name="env-launcher", daemon=True
+        )
 
     # -- lifecycle ---------------------------------------------------------------------
 
     def start(self) -> None:
         if self._started:
             return
-        for slot in range(self.num_envs):
-            self._spawn(slot)
-        for _ in range(self.spares):
-            self._spare_procs.append(self._launch())
         self._started = True
+        self._waiting.extend(range(self.num_envs))
+        for _ in range(self.num_envs + self.spares):
+            self._launch_requests.put(True)
+        self._launcher.start()
 
     def _launch(self) -> tuple[mp.process.BaseProcess, Connection]:
-        """Start a worker process that waits for its configuration."""
+        """Start a worker process. It says ``HELLO`` once its imports are done."""
         parent, child = self._ctx.Pipe(duplex=True)
         proc = self._ctx.Process(target=worker_main, args=(child,), daemon=True, name="env-worker")
         proc.start()
         child.close()
         return proc, parent
 
-    def _take_process(self) -> tuple[mp.process.BaseProcess, Connection]:
-        """A warm spare if one is alive, else a fresh process; refill spares either way."""
-        while self._spare_procs:
-            proc, conn = self._spare_procs.pop(0)
-            if proc.is_alive():
-                if self._started:
-                    self._spare_procs.append(self._launch())
-                return proc, conn
-            conn.close()
-        return self._launch()
+    def _launch_loop(self) -> None:
+        """Launcher thread: creating a process takes long enough to stall the collector."""
+        while self._launch_requests.get():
+            try:
+                self._launched.append(self._launch())
+            except Exception as exc:
+                self._launch_error = exc
+            self._wake_send.send_bytes(b"1")
 
-    def _spawn(self, slot: int) -> None:
+    def _on_wake(self) -> None:
+        self._wake_recv.recv_bytes()
+        if self._launch_error is not None:
+            raise RuntimeError("could not start a worker process") from self._launch_error
+        while self._launched:
+            proc, conn = self._launched.popleft()
+            self._warming[conn] = proc
+
+    def _on_warm(self, conn: Connection) -> None:
+        proc = self._warming.pop(conn)
+        try:
+            assert conn.recv() == HELLO
+        except (EOFError, OSError) as exc:
+            conn.close()
+            self._failed_launches += 1
+            if self._failed_launches > self.max_failures_without_progress:
+                raise RuntimeError(
+                    "worker processes keep exiting during start-up; if this is a script, "
+                    "guard its entry point with `if __name__ == '__main__':`"
+                ) from exc
+            self._launch_requests.put(True)
+            return
+        self._failed_launches = 0
+        self._warm.append((proc, conn))
+        self._assign()
+
+    def _assign(self) -> None:
+        """Give warm workers to slots that need one."""
+        while self._waiting and self._warm:
+            proc, conn = self._warm.popleft()
+            try:
+                conn.send(self._config(self._waiting[0]))
+            except OSError:  # it died while idle
+                conn.close()
+                self._launch_requests.put(True)
+                continue
+            slot = self._waiting.popleft()
+            s = self._slots[slot]
+            s.process, s.conn = proc, conn
+            self._conn_to_slot[conn] = slot
+
+    def _config(self, slot: int) -> WorkerConfig:
         s = self._slots[slot]
-        cfg = WorkerConfig(
+        return WorkerConfig(
             slot=slot,
             num_envs=self.num_envs,
             make_env=self.make_env,
@@ -164,35 +220,31 @@ class EnvPool:
             checkpoint=s.checkpoint,
             episode_index=s.episode_index,
         )
-        proc, conn = self._take_process()
-        conn.send(cfg)
-        s.process, s.conn = proc, conn
-        self._conn_to_slot[conn] = slot
 
     def close(self, timeout: float = 5.0) -> None:
-        for s in self._slots:
-            if s.conn is not None:
-                with contextlib.suppress(OSError, ValueError):
-                    s.conn.send(CMD_CLOSE)
-        for proc, conn in self._spare_procs:
-            with contextlib.suppress(OSError, ValueError):
-                conn.send(None)
+        if self._closed:
+            return
+        self._closed = True
+        if self._launcher.is_alive():
+            self._launch_requests.put(False)
+            while self._launcher.is_alive():
+                self._launcher.join(0.1)
+        idle = [*self._launched, *self._warm, *((p, c) for c, p in self._warming.items())]
+        for proc, conn in idle:
+            proc.terminate()
             conn.close()
-            proc.join(1.0)
+        running = [(s.process, s.conn) for s in self._slots if s.process and s.conn]
+        for _, conn in running:
+            conn.close()  # a worker leaves its loop when its pipe closes
+        deadline = time.monotonic() + timeout
+        for proc, _ in running:
+            proc.join(max(0.0, deadline - time.monotonic()))
             if proc.is_alive():
                 proc.terminate()
-        self._spare_procs.clear()
-        deadline = time.monotonic() + timeout
-        for s in self._slots:
-            if s.process is not None:
-                s.process.join(max(0.0, deadline - time.monotonic()))
-                if s.process.is_alive():
-                    s.process.terminate()
-                    s.process.join(1.0)
-            if s.conn is not None:
-                s.conn.close()
-            s.process, s.conn = None, None
-        self._conn_to_slot.clear()
+        for proc in [*(p for p, _ in idle), *(p for p, _ in running), *self._dead]:
+            proc.join(1.0)
+        self._wake_send.close()
+        self._wake_recv.close()
         self._obs.close()
         self._final.close()
         self._act.close()
@@ -227,17 +279,20 @@ class EnvPool:
                 conn.send(CMD_STEP)
 
     def wait(self, timeout: float | None) -> list[Ready | Crashed]:
-        """Block up to ``timeout`` seconds for records, restarting dead workers.
+        """Block up to ``timeout`` seconds for records, replacing dead workers.
 
         Returns one ``Ready`` per record received and one ``Crashed`` per worker death.
-        Dead workers are replaced before this returns; the replacement's own ``Ready``
-        arrives in a later call.
+        The replacement's own ``Ready`` arrives in a later call. The list can be empty
+        before the timeout, when a worker finished starting but none finished a step.
         """
-        conns = [s.conn for s in self._slots if s.conn is not None]
-        if not conns:
-            return []
         events: list[Ready | Crashed] = []
-        for conn in wait(conns, timeout):
+        for conn in wait([self._wake_recv, *self._warming, *self._conn_to_slot], timeout):
+            if conn is self._wake_recv:
+                self._on_wake()
+                continue
+            if conn in self._warming:
+                self._on_warm(conn)  # type: ignore[arg-type]
+                continue
             slot = self._conn_to_slot[conn]  # type: ignore[index]
             try:
                 record: StepRecord = conn.recv()  # type: ignore[union-attr]
@@ -275,14 +330,12 @@ class EnvPool:
     def _recover(self, slot: int, message: str) -> Crashed:
         s = self._slots[slot]
         self.crashes += 1
-        if s.process is not None:
-            s.process.join(2.0)
-            if s.process.is_alive():
-                s.process.terminate()
-                s.process.join(1.0)
-        if s.conn is not None:
-            self._conn_to_slot.pop(s.conn, None)
-            s.conn.close()
+        assert s.process is not None and s.conn is not None
+        # Never join here: the other environments and the policy are waiting on this thread.
+        s.process.terminate()
+        self._dead = [p for p in self._dead if p.is_alive()] + [s.process]
+        del self._conn_to_slot[s.conn]
+        s.conn.close()
         s.process, s.conn = None, None
         s.failures_without_progress += 1
         if s.failures_without_progress > self.max_failures_without_progress:
@@ -301,7 +354,9 @@ class EnvPool:
             if lost:
                 s.episode_index += 1
             s.steps_in_episode = 0
-        self._spawn(slot)
+        self._waiting.append(slot)
+        self._assign()
+        self._launch_requests.put(True)
         return Crashed(
             slot=slot,
             resumed=resumed,

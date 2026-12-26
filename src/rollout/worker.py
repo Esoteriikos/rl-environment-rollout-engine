@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import pickle
+import signal
 import time
 import traceback
 from collections.abc import Callable
@@ -25,7 +26,7 @@ from rollout.faults import FaultConfig, FaultyEnv
 from rollout.shm import SharedArray, SharedSpec
 
 CMD_STEP = "step"
-CMD_CLOSE = "close"
+HELLO = "hello"
 
 
 def episode_seed(seed: int, slot: int, episode_index: int) -> int:
@@ -96,18 +97,17 @@ def _try_checkpoint(state: WorkerState) -> bytes | None:
 
 
 def worker_main(conn: Connection) -> None:
-    """Process entry point. Imports are done; now wait for a ``WorkerConfig``.
+    """Process entry point. Imports are done; say so and wait for a ``WorkerConfig``.
 
     Receiving the configuration as the first message, rather than as a process
     argument, lets the pool keep spare processes warm and hand a dead slot to one of
     them without paying interpreter start-up and import time again.
     """
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # the pool decides when workers stop
     try:
-        cfg: WorkerConfig | None = conn.recv()
-    except (EOFError, OSError):
-        return
-    if cfg is None:
-        conn.close()
+        conn.send(HELLO)
+        cfg: WorkerConfig = conn.recv()
+    except (EOFError, OSError):  # the pool closed while this worker was idle
         return
     obs_shm = SharedArray.attach(cfg.obs_spec)
     final_shm = SharedArray.attach(cfg.final_obs_spec)
@@ -141,8 +141,9 @@ def worker_main(conn: Connection) -> None:
         env = state.env
         since_checkpoint = 0
         while True:
-            cmd = conn.recv()
-            if cmd == CMD_CLOSE:
+            try:
+                conn.recv()
+            except (EOFError, OSError):  # the pool closed, or its process is gone
                 break
             action = to_env_action(env.action_space, act_shm.array[slot])
             t0 = time.perf_counter()
