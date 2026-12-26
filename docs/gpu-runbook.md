@@ -51,4 +51,4 @@ About 5 minutes. Fills the README row "1, no added delay".
 
 ## 6. Record
 
-Commit both CSV files, fill the README rows, and raise the level in `PLAN.md` under `## Status`.
+Commit both CSV files and fill the README rows.
