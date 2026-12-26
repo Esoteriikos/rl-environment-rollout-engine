@@ -2,6 +2,12 @@
 
 From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Updates/projects/STANDARDS.md`.
 
+## Status
+
+- **Level 1, works: code complete, waiting for a run on a CUDA machine.** Workers, batching, recovery, replay, metrics and the CLI pass their tests on Linux and Windows with a test policy. `CudaPolicy` and the quickstart have not been run on a GPU yet. To close: `uv sync --extra cuda`, `uv run --extra cuda pytest -m gpu`, then the README quickstart.
+- **Level 2, measured: `rollout compare` is written, no results recorded.** To close: run the README command, commit `results/compare.csv`, fill the table. Ray RLlib's sampler is not in the comparison yet.
+- Levels 3 and 4: not started.
+
 ### `rl-environment-rollout-engine` (backlog)
 
 **Key features:** Parallel environments, async batching, crash recovery
@@ -10,7 +16,7 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 **One sentence:** a Python library and CLI that runs Gymnasium environments in a pool of subprocesses with shared-memory observations, forms policy batches from whichever environments are ready instead of waiting for all of them, restarts crashed workers without losing or duplicating trajectory data, and writes fixed-shape trajectory chunks to disk with the metrics a learner cares about.
 
-**Baseline:** Gymnasium's `AsyncVectorEnv`. It steps every environment in lockstep: one `step` call returns when the slowest environment has returned, so with uneven step times the whole batch runs at the speed of the slowest one, and a worker that dies takes the vector environment with it. Level 2 also compares against Ray RLlib's sampler if it installs on this machine (Windows, Python 3.13, no GPU).
+**Baseline:** Gymnasium's `AsyncVectorEnv`. It steps every environment in lockstep: one `step` call returns when the slowest environment has returned, so with uneven step times the whole batch runs at the speed of the slowest one, and a worker that dies takes the vector environment with it. Level 2 also compares against Ray RLlib's sampler if it installs on this machine.
 
 **Hard problem:** two things pull against each other. A batched policy is most efficient with large batches, but environments finish at different times, so waiting for a full batch leaves the policy idle while waiting for the slowest environment, and firing on every ready environment gives batches of one. The collector has to decide when a batch is big enough and when it has waited long enough. Separately, when an environment process dies mid-episode, the trajectory data already recorded must stay consistent: no duplicated steps if the episode resumes, no gap that looks like a normal episode end if it does not.
 
@@ -18,9 +24,9 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 
 - *Workers.* One subprocess per environment (`multiprocessing`, spawn start method so Windows and Linux behave the same). Observations, final observations and actions live in `multiprocessing.shared_memory` arrays indexed by environment slot; only small step records (reward, flags, timings, optional checkpoint) go over a pipe. The collector waits on all worker pipes at once with `multiprocessing.connection.wait`.
 - *Async batching.* The collector keeps a ready set. A batch fires when the ready set reaches `min_batch`, or when the oldest ready environment has waited `max_wait`, whichever is first. Anything else that has already arrived is swept into the batch without blocking. Setting `min_batch = num_envs` reproduces lockstep stepping, which is the baseline's behaviour and a useful control.
-- *Crash recovery.* The supervisor detects a dead pipe or process and starts a new worker in the same slot. For environments that can be checkpointed (the worker pickles the environment, including its random generator, every `checkpoint_every` steps and sends the bytes with the step record), the new worker restores the checkpoint and continues the episode. Transitions recorded after the last checkpoint are held back from the replay writer until the next checkpoint covers them, so a crash drops only uncommitted steps, which are then re-done; nothing is written twice. With `checkpoint_every = 1` nothing is ever held back. For environments that cannot be checkpointed the episode is restarted from a fresh reset and the partial episode is written to the episode index with `end_reason = "crash"` and counted as lost.
+- *Crash recovery.* The supervisor detects a dead pipe or process and starts a new worker in the same slot. For environments that can be checkpointed (the worker pickles the environment, including its random generator, every `checkpoint_every` steps and sends the bytes with the step record), the replacement restores the checkpoint and continues the episode. Transitions recorded after the last checkpoint are held back from the replay writer until the next checkpoint covers them, so a crash drops only uncommitted steps, which are then re-done; nothing is written twice. With `checkpoint_every = 1` nothing is ever held back. For environments that cannot be checkpointed the episode is restarted from a fresh reset and the partial episode is written to the episode index with `end_reason = "crash"` and counted as lost.
 - *Trajectory output.* Fixed-shape chunks of `chunk_steps` transitions, one NumPy `.npy` memmap per field (obs, next_obs, action, reward, terminated, truncated, env_id, episode_id, step), plus `episodes.jsonl` with one row per episode: id, env, first row, length, return, end reason. A reader rebuilds episodes from this.
-- *Policies.* One interface: `act(batch_obs) -> batch_actions`. A `fake` policy takes a fixed compute time per batch and picks actions deterministically from the observation, so runs are reproducible. A PyTorch CPU policy wraps any `nn.Module`.
+- *Policies.* One interface: `act(batch_obs) -> batch_actions`. `CudaPolicy` runs any `nn.Module` on a CUDA device, staging observations in one page-locked buffer.
 - *Fault injection.* A wrapper that adds per-step delay (fixed or skewed per environment) and crashes (hard: the process exits from inside `step`; soft: `step` raises). Used in tests and in the level 2 measurements. All crashes and delays in this repo are injected; nothing here is a real production failure.
 - *Metrics.* Environment steps per second, policy utilisation (fraction of wall time the policy is executing a batch), learner wait time (time the policy spends idle between batches, total and per batch), batch size distribution, episodes completed, episodes lost, crashes, resumes.
 
@@ -32,7 +38,7 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 | 4 Proven | long runs with high crash rates and skew, replay files verified for consistency afterwards, memory and file descriptor limits stated, write-up |
 
 - **Done when (level 1):** a stranger clones the repo, runs one command and sees a metrics table and a replay directory; the equivalence test passes with injected crashes; `AsyncVectorEnv` is shown dying on the same injected crash that this project survives.
-- **Needs:** no GPU. Gymnasium, NumPy. PyTorch CPU is optional.
+- **Needs:** an NVIDIA GPU for the policy. Gymnasium, NumPy, PyTorch.
 - **Risk:** the win over `AsyncVectorEnv` only exists when environments are uneven or the policy is cheap relative to environment steps. With uniform fast environments and an expensive policy, lockstep batching is close to optimal and this project's extra bookkeeping is pure overhead. Level 2 measures both regimes.
 
 ## Decisions
@@ -43,3 +49,8 @@ From the roadmap in `Github_Updates/github-roadmap.md`. Standards in `Github_Upd
 - **2026-12-25, `max_wait` measured from the oldest ready environment, not from the last batch.** The bound a learner cares about is how long a finished environment sits idle; measuring from the last batch would let a lone ready environment wait indefinitely while others are slow.
 - **2026-12-25, argparse, not click.** The CLI is two subcommands; a dependency is not worth it.
 - **2026-12-25, warm spare worker processes.** Starting a worker on this machine takes 4 to 6 seconds (Windows, interpreter start plus importing gymnasium, which alone is 2.5 s), so a restart from scratch would leave a slot idle for that long after every crash. The pool keeps `spares` (default 1) processes started and waiting for a configuration; a dead slot is handed to a spare at once and a new spare is started in the background. Restart latency then equals the time to unpickle the checkpoint or build the environment. Cost: one idle process per spare.
+- **2026-12-26, the policy runs on CUDA only.** The deterministic policy used by the crash equivalence tests lives in `tests/doubles.py`. PyTorch is an extra (`cuda`) because the workers and the replay reader do not need it, and the unit tests install a smaller build through the `unit` group.
+- **2026-12-26, replacement workers start on a background thread.** Creating a process inside the collector loop took 70 to 460 ms per crash on the development laptop (Windows 11, 14 threads, Python 3.13), and sending a checkpoint to a process still importing could block for seconds. With 8 CartPole environments, 2 ms mean delay, skew 4 and a crash probability of 0.002 per step, the longest gap between policy batches was 1778 ms before the change and 63 ms after it. One run each, on a busy machine, so read it as a difference in kind and not as a benchmark.
+- **2026-12-26, closing the pipe is the stop signal.** It needs no message, cannot block, and also ends workers whose parent was killed.
+- **2026-12-26, three modes in the comparison.** Lockstep on this engine separates the cost of checkpoints from the gain of the batching rule. Without it a slow engine with a good rule and a fast engine with a poor rule look the same.
+- **2026-12-26, the exact crash equivalence test uses one environment.** With several environments and a shared step budget, how far each one gets depends on timing. A second test covers three environments with random crashes and compares the episodes both runs finished.
