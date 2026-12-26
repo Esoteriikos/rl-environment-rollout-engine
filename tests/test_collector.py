@@ -21,7 +21,7 @@ def collect(
     path, make_env, *, steps, num_envs=2, policy=None, pool_args=None, rule_all=False, rule=None
 ):
     if rule_all:
-        rule = {"min_batch": num_envs, "max_wait": None}
+        rule = FixedRule(num_envs, None)
     with EnvPool(make_env, num_envs, seed=7, **(pool_args or {})) as pool:
         obs = space_shape_dtype(pool.observation_space)
         writer = ReplayWriter(path, *obs, *space_shape_dtype(pool.action_space), chunk_steps=64)
