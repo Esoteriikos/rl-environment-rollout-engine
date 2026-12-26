@@ -89,6 +89,22 @@ def space_shape_dtype(space: gym.Space) -> tuple[tuple[int, ...], np.dtype]:
     raise TypeError(f"unsupported space {space!r}: use Box, Discrete, MultiDiscrete or MultiBinary")
 
 
+def wait_precisely(conns: list[Connection], timeout: float | None) -> list:
+    """``multiprocessing.connection.wait``, but accurate below a millisecond.
+
+    The operating system calls behind it take whole milliseconds and round up, which is
+    as long as a whole batch of a small network.
+    """
+    if timeout is None or timeout <= 0 or timeout >= 0.002:
+        return wait(conns, timeout)
+    end = time.perf_counter() + timeout
+    while True:
+        ready = wait(conns, 0)
+        if ready or time.perf_counter() >= end:
+            return ready
+        time.sleep(5e-5)
+
+
 class EnvPool:
     """``num_envs`` environments spread over subprocesses, ``envs_per_worker`` in each.
 
@@ -370,7 +386,9 @@ class EnvPool:
         if self._next_check < math.inf:
             left = max(0.0, self._next_check - time.perf_counter())
             timeout = left if timeout is None else min(timeout, left)
-        for conn in wait([self._wake_recv, *self._warming, *self._conn_to_worker], timeout):
+        for conn in wait_precisely(
+            [self._wake_recv, *self._warming, *self._conn_to_worker], timeout
+        ):
             if conn is self._wake_recv:
                 self._on_wake()
                 continue

@@ -1,13 +1,14 @@
 """Measure this engine against Gymnasium's ``AsyncVectorEnv`` on the same environments.
 
-Three ways to feed one policy, for each ratio between the slowest and fastest
+Ways to feed one policy, for each ratio between the slowest and fastest
 environment:
 
 - ``async_vector_env``: Gymnasium's lockstep vector environment, the baseline.
 - ``engine_lockstep``: this engine told to wait for every environment. The gap to the
   baseline is the cost of this engine's checkpoints and bookkeeping.
-- ``engine``: this engine with its batching rule. The gap to ``engine_lockstep`` is
-  what the rule brings.
+- ``engine_fixed``: this engine with a fixed minimum batch and maximum wait.
+- ``engine``: this engine with the adaptive rule, its default. The gaps to the two
+  above are what not waiting for everyone, and adapting, bring.
 - ``rllib``, optional: Ray RLlib's single-agent env runner, on the same vector
   environment as the baseline, with a network of the same width and depth.
 
@@ -30,12 +31,13 @@ from rollout.collector import Collector
 from rollout.faults import FaultConfig, FaultyEnv
 from rollout.metrics import Metrics
 from rollout.pool import EnvPool
+from rollout.rule import AdaptiveRule, BatchRule, FixedRule
 from rollout.worker import episode_seed
 
 if TYPE_CHECKING:
     from rollout.policy import Policy
 
-MODES = ("async_vector_env", "engine_lockstep", "engine")
+MODES = ("async_vector_env", "engine_lockstep", "engine_fixed", "engine")
 NO_STEP_LIMIT = 2**62
 
 
@@ -56,7 +58,7 @@ def run_async_vector_env(
 ) -> Metrics:
     """The loop most training scripts use: act on every observation, step everything."""
     fns = [partial(make_slowed_env, make_env, fault, i, num_envs, seed) for i in range(num_envs)]
-    m = Metrics(num_envs=num_envs, min_batch=num_envs, max_wait=None)
+    m = Metrics(num_envs=num_envs, rule="lockstep")
     t0 = time.perf_counter()
     envs = AsyncVectorEnv(fns, context="spawn", autoreset_mode=AutoresetMode.SAME_STEP)
     ok = False
@@ -92,20 +94,15 @@ def run_engine(
     fault: FaultConfig,
     seconds: float,
     seed: int = 0,
-    min_batch: int,
-    max_wait: float | None,
-    checkpoint_every: int = 1,
+    rule: BatchRule | None = None,
+    **pool_args: Any,
 ) -> Metrics:
-    with EnvPool(
-        make_env, num_envs, fault=fault, seed=seed, checkpoint_every=checkpoint_every
-    ) as pool:
-        policy.act(pool.observations(range(num_envs)))
+    with EnvPool(make_env, num_envs, fault=fault, seed=seed, **pool_args) as pool:
         return Collector(
             pool,
             policy,
             total_steps=NO_STEP_LIMIT,
-            min_batch=min_batch,
-            max_wait=max_wait,
+            rule=rule,
             max_seconds=seconds,
         ).run()
 
@@ -149,7 +146,7 @@ def run_rllib(
         )
         .debugging(seed=seed)
     )
-    m = Metrics(num_envs=num_envs, min_batch=num_envs, max_wait=None)
+    m = Metrics(num_envs=num_envs, rule="lockstep")
     t0 = time.perf_counter()
     # RLlib ignores num_gpus_per_env_runner for worker index 0.
     runner = SingleAgentEnvRunner(config=config, worker_index=1)
@@ -196,13 +193,16 @@ def compare(
                 elif mode == "async_vector_env":
                     m = run_async_vector_env(make_env, num_envs, policy, **common)
                 else:
-                    lockstep = mode == "engine_lockstep"
+                    rule = {
+                        "engine_lockstep": FixedRule(num_envs, None),
+                        "engine_fixed": FixedRule(min_batch, max_wait),
+                        "engine": AdaptiveRule(),
+                    }[mode]
                     m = run_engine(
                         make_env,
                         num_envs,
                         policy,
-                        min_batch=num_envs if lockstep else min_batch,
-                        max_wait=None if lockstep else max_wait,
+                        rule=rule,
                         checkpoint_every=checkpoint_every,
                         **common,
                     )
@@ -211,8 +211,7 @@ def compare(
                     "skew": skew,
                     "repeat": repeat,
                     "num_envs": num_envs,
-                    "min_batch": m.min_batch,
-                    "max_wait_ms": "" if m.max_wait is None else m.max_wait * 1000,
+                    "rule": m.rule,
                     "delay_mean_ms": delay_mean * 1000,
                     "delay_jitter": delay_jitter,
                     "seconds": round(m.wall_time, 3),

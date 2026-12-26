@@ -12,12 +12,13 @@ from rollout.envs import make_gym_env
 from rollout.faults import FaultConfig
 from rollout.pool import Crashed, EnvPool, space_shape_dtype
 from rollout.replay import ReplayReader, ReplayWriter
+from rollout.rule import AdaptiveRule, FixedRule
 
 FIELDS = ("obs", "next_obs", "action", "reward", "terminated", "truncated", "step")
 
 
 def collect(
-    path, make_env, *, steps, num_envs=2, policy=None, pool_args=None, rule_all=False, **rule
+    path, make_env, *, steps, num_envs=2, policy=None, pool_args=None, rule_all=False, rule=None
 ):
     if rule_all:
         rule = {"min_batch": num_envs, "max_wait": None}
@@ -25,7 +26,7 @@ def collect(
         obs = space_shape_dtype(pool.observation_space)
         writer = ReplayWriter(path, *obs, *space_shape_dtype(pool.action_space), chunk_steps=64)
         policy = policy or LinearPolicy(obs[0][0], int(pool.action_space.n))
-        metrics = Collector(pool, policy, writer, total_steps=steps, **rule).run()
+        metrics = Collector(pool, policy, writer, total_steps=steps, rule=rule).run()
     return metrics, ReplayReader(path).episodes()
 
 
@@ -118,8 +119,7 @@ def test_an_episode_that_cannot_resume_is_recorded_as_lost(tmp_path) -> None:
         tmp_path / "r",
         partial(make_unpicklable_env, length=10),
         steps=60,
-        min_batch=2,
-        max_wait=None,
+        rule_all=True,
         pool_args={"fault": FaultConfig(crash_at_steps=(14,), crash_slots=(0,))},
     )
     assert (metrics.crashes, metrics.resumes, metrics.episodes_lost) == (1, 0, 1)
@@ -132,7 +132,13 @@ def test_an_episode_that_cannot_resume_is_recorded_as_lost(tmp_path) -> None:
 
 def test_waiting_for_everyone_gives_full_batches(tmp_path) -> None:
     policy = LinearPolicy(3, 2)
-    collect(tmp_path / "r", make_counter_env, steps=60, policy=policy, min_batch=2, max_wait=None)
+    collect(
+        tmp_path / "r",
+        make_counter_env,
+        steps=60,
+        policy=policy,
+        rule_all=True,
+    )
     assert set(policy.batch_sizes) == {2}
 
 
@@ -144,8 +150,7 @@ def test_max_wait_releases_a_partial_batch(tmp_path) -> None:
         make_counter_env,
         steps=30,
         policy=policy,
-        min_batch=2,
-        max_wait=0.01,
+        rule=FixedRule(2, 0.01),
         pool_args={"fault": FaultConfig(delay_mean=0.2, delay_skew=19.0)},
     )
     rows = [sum(len(e["step"]) for e in episodes if e["env_id"][0] == i) for i in (0, 1)]
@@ -214,3 +219,19 @@ def test_an_episode_that_always_crashes_is_given_up(tmp_path, checkpoint_every) 
     assert (lengths["crash"], lengths["terminated"]) == (5, 10)
     indexes = [e["index"]["episode_index"] for e in episodes]
     assert indexes == list(range(len(indexes)))
+
+
+def test_the_adaptive_rule_learns_step_times_and_policy_cost(tmp_path) -> None:
+    rule = AdaptiveRule()
+    policy = LinearPolicy(3, 2, seconds=0.004)
+    collect(
+        tmp_path / "r",
+        make_counter_env,
+        steps=150,
+        policy=policy,
+        rule=rule,
+        pool_args={"fault": FaultConfig(delay_mean=0.03, delay_skew=5.0)},
+    )
+    fixed, per_item = rule.cost.fit()
+    assert 0.004 <= fixed + per_item < 0.012
+    assert rule.remaining(1, 0.0) > 2 * rule.remaining(0, 0.0) > 0.02

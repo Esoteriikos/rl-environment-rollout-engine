@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, ClassVar
 
 import gymnasium as gym
@@ -9,14 +10,29 @@ import numpy as np
 
 
 class LinearPolicy:
-    """Argmax of a fixed random linear map: same observation, same action."""
+    """Argmax of a fixed random linear map: same observation, same action.
 
-    def __init__(self, obs_dim: int, num_actions: int, seed: int = 0) -> None:
+    ``seconds`` and ``per_item`` set how long a batch keeps the calling thread busy.
+    """
+
+    def __init__(
+        self,
+        obs_dim: int,
+        num_actions: int,
+        seed: int = 0,
+        seconds: float = 0.0,
+        per_item: float = 0.0,
+    ) -> None:
+        self.seconds = seconds
+        self.per_item = per_item
         self._w = np.random.default_rng(seed).normal(size=(obs_dim, num_actions))
         self.batch_sizes: list[int] = []
 
     def act(self, obs: np.ndarray) -> np.ndarray:
+        end = time.perf_counter() + self.seconds + self.per_item * len(obs)
         self.batch_sizes.append(len(obs))
+        while time.perf_counter() < end:
+            pass
         return np.argmax(obs.reshape(len(obs), -1) @ self._w, axis=1)
 
 

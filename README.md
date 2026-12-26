@@ -40,9 +40,7 @@ if __name__ == "__main__":
             *space_shape_dtype(pool.observation_space),
             *space_shape_dtype(pool.action_space),
         )
-        metrics = Collector(
-            pool, policy, writer, total_steps=20_000, min_batch=4, max_wait=0.005
-        ).run()
+        metrics = Collector(pool, policy, writer, total_steps=20_000).run()
 
     print(metrics.table())
     episodes = ReplayReader("runs/mine").episodes()
@@ -83,7 +81,7 @@ The lockstep column is this engine told to wait for every environment. Its gap t
 
 **The hard problem** has two halves. A GPU policy wants large batches, but environments finish at different times, so waiting for all of them ties every step to the slowest one. And when an environment process dies in the middle of an episode, the recorded data must not repeat a step or hide a gap.
 
-**Batching.** A batch runs when `min_batch` environments are ready, or when the oldest ready one has waited `max_wait`. Anything else that has arrived by then joins the batch. The wait is measured from the oldest ready environment because that bounds how long a finished environment sits idle.
+**Batching.** The adaptive rule measures how long each environment takes to step and what a policy batch costs. When some environments are ready, it predicts when the others will finish and compares two choices: run now, and let later finishers wait for the batch to end, or hold until the next few arrive, and let the ready ones wait. It takes whichever makes environments wait less in total, and never holds for longer than one batch takes. A fixed rule, with a minimum batch and a maximum wait, is available through `--min-batch` and `--max-wait`.
 
 **Recovery.** After every `checkpoint_every` steps a worker sends a pickled copy of its environment, random generator included. If the process dies, another one continues from that copy. Steps newer than the last checkpoint stay in memory until a checkpoint covers them, so a crash discards only steps that will be done again. An environment that cannot be pickled starts its next episode instead, and the partial one is indexed with `end_reason: "crash"`.
 

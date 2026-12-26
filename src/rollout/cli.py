@@ -20,6 +20,7 @@ from rollout.envs import make_gym_env
 from rollout.faults import FaultConfig
 from rollout.pool import EnvPool, space_shape_dtype
 from rollout.replay import ReplayWriter
+from rollout.rule import AdaptiveRule, BatchRule, FixedRule
 
 if TYPE_CHECKING:
     from rollout.policy import Policy
@@ -42,8 +43,8 @@ def add_compare_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--delay-jitter", type=float, default=0.5, help="lognormal sigma on delay")
     p.add_argument("--seconds", type=float, default=20.0, help="collection time per row")
     p.add_argument("--repeats", type=int, default=3)
-    p.add_argument("--min-batch", type=int, default=None, help="default: half of num-envs")
-    p.add_argument("--max-wait", type=float, default=5.0, help="ms")
+    p.add_argument("--min-batch", type=int, default=None, help="of engine_fixed, default half")
+    p.add_argument("--max-wait", type=float, default=5.0, help="of engine_fixed, ms")
     p.add_argument("--checkpoint-every", type=int, default=1)
     p.add_argument("--rllib", action="store_true", help="also measure Ray RLlib's sampler")
     p.add_argument("--out", default="results/compare.csv")
@@ -56,9 +57,14 @@ def add_run_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--steps", type=int, default=20_000, help="environment steps to collect")
     p.add_argument("--seconds", type=float, default=None, help="stop after this many seconds")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--min-batch", type=int, default=None, help="default: half of num-envs")
     p.add_argument(
-        "--max-wait", type=float, default=5.0, help="ms the oldest ready env may wait; -1 = forever"
+        "--min-batch", type=int, default=None, help="use a fixed rule: run at this many ready"
+    )
+    p.add_argument(
+        "--max-wait",
+        type=float,
+        default=None,
+        help="use a fixed rule: ms the oldest ready env may wait, -1 for no limit",
     )
     p.add_argument("--checkpoint-every", type=int, default=1)
     p.add_argument("--envs-per-worker", type=int, default=1, help="environments per process")
@@ -114,6 +120,15 @@ def make_policy(args: argparse.Namespace, obs_space: gym.Space, act_space: gym.S
     )
 
 
+def make_rule(args: argparse.Namespace) -> BatchRule:
+    if args.min_batch is None and args.max_wait is None:
+        return AdaptiveRule()
+    max_wait = 5.0 if args.max_wait is None else args.max_wait
+    return FixedRule(
+        args.min_batch or max(1, args.num_envs // 2), None if max_wait < 0 else max_wait / 1000.0
+    )
+
+
 def run_command(args: argparse.Namespace) -> int:
     fault = None
     if args.delay_mean > 0 or args.crash_prob > 0 or args.hang_prob > 0:
@@ -151,8 +166,7 @@ def run_command(args: argparse.Namespace) -> int:
             policy,
             writer,
             total_steps=args.steps,
-            min_batch=args.min_batch or max(1, args.num_envs // 2),
-            max_wait=None if args.max_wait < 0 else args.max_wait / 1000.0,
+            rule=make_rule(args),
             max_seconds=args.seconds,
         )
         metrics = collector.run()

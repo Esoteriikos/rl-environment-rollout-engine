@@ -1,10 +1,9 @@
 """The collector: forms policy batches from whichever environments are ready.
 
-A batch fires when ``min_batch`` environments are ready, or when the oldest ready
-environment has waited ``max_wait`` seconds, whichever comes first. Transitions of an
-environment that can be checkpointed are held back until a checkpoint covers them, so
-a crash drops only steps that will be re-done and the replay on disk never holds a
-transition twice.
+A ``BatchRule`` says how many environments to wait for and how long the oldest ready one
+may be held. Transitions of an environment that can be checkpointed are held back until a
+checkpoint covers them, so a crash drops only steps that will be re-done and the replay
+on disk never holds a transition twice.
 """
 
 from __future__ import annotations
@@ -18,6 +17,7 @@ import numpy as np
 from rollout.metrics import Metrics
 from rollout.pool import Crashed, EnvPool, Ready
 from rollout.replay import ReplayWriter, Transition
+from rollout.rule import AdaptiveRule, BatchRule
 from rollout.worker import StepRecord
 
 if TYPE_CHECKING:
@@ -41,23 +41,19 @@ class Collector:
         writer: ReplayWriter | None = None,
         *,
         total_steps: int,
-        min_batch: int = 1,
-        max_wait: float | None = 0.0,
+        rule: BatchRule | None = None,
         max_seconds: float | None = None,
     ) -> None:
-        if min_batch < 1 or min_batch > pool.num_envs:
-            raise ValueError("min_batch must be between 1 and num_envs")
         self.pool = pool
         self.policy = policy
         self.writer = writer
         self.total_steps = total_steps
-        self.min_batch = min_batch
-        self.max_wait = max_wait
+        self.rule = rule if rule is not None else AdaptiveRule()
         self.max_seconds = max_seconds
         n = pool.num_envs
-        self.metrics = Metrics(num_envs=n, min_batch=min_batch, max_wait=max_wait)
+        self.metrics = Metrics(num_envs=n)
         self._ready: dict[int, float] = {}
-        self._pending: set[int] = set()
+        self._pending: dict[int, float] = {}
         self._last_obs: list[np.ndarray | None] = [None] * n
         self._last_action: list[np.ndarray | None] = [None] * n
         self._staged: list[list[Transition]] = [[] for _ in range(n)]
@@ -76,6 +72,8 @@ class Collector:
         pool.start()
         while len(self._ready) < pool.num_envs:
             self._handle(pool.wait(None), time.perf_counter())
+        # The first call to a policy pays for device set-up; keep it out of the measurements.
+        self.policy.act(pool.observations(range(pool.num_envs)))
         start = time.perf_counter()
         m.startup_time = start - t0
         policy_free_at = start
@@ -98,31 +96,36 @@ class Collector:
                 m.policy_busy_time += policy_free_at - batch_start
                 m.batches += 1
                 m.batch_sizes.append(len(slots))
+                sent_at = time.perf_counter()
                 for i, slot in enumerate(slots):
                     self._last_obs[slot] = obs[i]
                     self._last_action[slot] = np.asarray(actions[i])
                     del self._ready[slot]
-                    self._pending.add(slot)
+                    self._pending[slot] = sent_at
                 pool.step(slots, actions)
+                self.rule.observe_batch(len(slots), time.perf_counter() - batch_start)
         finally:
             m.wall_time = time.perf_counter() - start
+            m.rule = str(self.rule)
             self._finish()
         return m
 
     def _gather(self, deadline: float | None) -> list[int]:
         """Block until the batch rule says fire; return the slots to step."""
         pool = self.pool
+        opened = time.perf_counter()
         while True:
             now = time.perf_counter()
             if self._ready:
-                if len(self._ready) >= self.min_batch:
-                    break
-                oldest = min(self._ready.values())
-                if self.max_wait is not None and now - oldest >= self.max_wait:
-                    break
                 if not self._pending:
                     break  # nothing else can arrive; fire with what we have
-                timeout = None if self.max_wait is None else max(0.0, oldest + self.max_wait - now)
+                size, max_wait = self.rule.plan(self._ready, self._pending, now, now - opened)
+                oldest = min(self._ready.values())
+                if len(self._ready) >= size:
+                    break
+                if max_wait is not None and now - oldest >= max_wait:
+                    break
+                timeout = None if max_wait is None else oldest + max_wait - now
             else:
                 # With nothing pending every slot is between crash and ready: poll for
                 # the replacements. Otherwise block until a step record arrives.
@@ -147,16 +150,15 @@ class Collector:
             elif ev.record.kind == "ready":
                 self._on_ready(ev.slot, ev.record, now)
             else:
-                self._on_step(ev.slot, ev.record, now)
+                self._on_step(ev.slot, ev.record)
 
     def _on_ready(self, slot: int, rec: StepRecord, now: float) -> None:
         self._checkpointable[slot] = rec.checkpointable
         if slot in self._crashed_at:
             self.metrics.restart_latencies.append(now - self._crashed_at.pop(slot))
-        self._pending.discard(slot)
-        self._ready[slot] = now
+        self._ready[slot] = rec.finished
 
-    def _on_step(self, slot: int, rec: StepRecord, now: float) -> None:
+    def _on_step(self, slot: int, rec: StepRecord) -> None:
         pool = self.pool
         m = self.metrics
         m.env_step_times.append(rec.env_time)
@@ -181,15 +183,15 @@ class Collector:
                 self._commit(slot)
         else:
             self._commit_one(slot, t)
-        self._pending.discard(slot)
-        self._ready[slot] = now
+        self.rule.observe_step(slot, rec.finished - self._pending.pop(slot))
+        self._ready[slot] = rec.finished
 
     def _on_crash(self, ev: Crashed, now: float) -> None:
         m = self.metrics
         m.crashes += ev.at_fault
         m.hangs += ev.at_fault and ev.hung
         self._crashed_at[ev.slot] = now
-        self._pending.discard(ev.slot)
+        self._pending.pop(ev.slot, None)
         self._ready.pop(ev.slot, None)
         if ev.resumed:
             m.resumes += 1

@@ -7,6 +7,7 @@ import pytest
 from doubles import LinearPolicy, make_counter_env
 from rollout.compare import MODES, compare, run_async_vector_env, run_engine, run_rllib, write_csv
 from rollout.faults import FaultConfig
+from rollout.rule import FixedRule
 
 make_env = partial(make_counter_env, length=20)
 
@@ -38,7 +39,7 @@ def test_a_dead_worker_ends_the_baseline_but_not_the_engine() -> None:
     with pytest.raises((EOFError, OSError)):
         run_async_vector_env(make_env, 2, LinearPolicy(3, 2), fault=fault, seconds=5.0)
     m = run_engine(
-        make_env, 2, LinearPolicy(3, 2), fault=fault, seconds=1.0, min_batch=2, max_wait=None
+        make_env, 2, LinearPolicy(3, 2), fault=fault, seconds=1.0, rule=FixedRule(2, None)
     )
     assert m.crashes == 1
     assert m.env_steps > 12

@@ -74,6 +74,7 @@ class StepRecord:
     terminated: bool = False
     truncated: bool = False
     env_time: float = 0.0
+    finished: float = 0.0  # perf_counter, which processes on one machine can compare
     checkpoint: bytes | None = None
     checkpointable: bool = False
     message: str = ""
@@ -155,6 +156,7 @@ class HostedEnv:
             step_in_episode=self.state.step_in_episode,
             checkpoint=checkpoint,
             checkpointable=self.checkpointable,
+            finished=time.perf_counter(),
         )
 
     def step(self) -> StepRecord:
@@ -181,6 +183,7 @@ class HostedEnv:
         record.env_time = time.perf_counter() - t0
         state.last_obs = obs
         self.arrays.obs[slot] = obs
+        record.finished = time.perf_counter()
         self.since_checkpoint += 1
         if self.checkpointable and self.since_checkpoint >= self.cfg.checkpoint_every:
             record.checkpoint = _try_checkpoint(state)
