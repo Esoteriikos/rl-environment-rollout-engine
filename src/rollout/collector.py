@@ -187,6 +187,7 @@ class Collector:
     def _on_crash(self, ev: Crashed, now: float) -> None:
         m = self.metrics
         m.crashes += ev.at_fault
+        m.hangs += ev.at_fault and ev.hung
         self._crashed_at[ev.slot] = now
         self._pending.discard(ev.slot)
         self._ready.pop(ev.slot, None)
@@ -195,14 +196,15 @@ class Collector:
             m.steps_redone += len(self._staged[ev.slot])
             self._staged[ev.slot].clear()
             return
-        # Anything staged for a slot without a checkpoint is real data that cannot be
+        # Anything staged for a slot that will not resume is real data that cannot be
         # re-done; keep it and close the episode with the loss recorded.
         self._commit(ev.slot)
         if ev.lost_episode:
-            ep = self._episode[ev.slot]
-            if ep is not None:
-                self._end_episode(ev.slot, ep, "crash")
-                m.episodes_lost += 1
+            # An episode given up before its first step still gets an index row, or its
+            # number would be missing without a trace.
+            ep = self._episode[ev.slot] or self._open_episode(ev.slot, ev.episode_index)
+            self._end_episode(ev.slot, ep, "hang" if ev.hung else "crash")
+            m.episodes_lost += 1
 
     # -- trajectory bookkeeping --------------------------------------------------------
 
@@ -214,16 +216,20 @@ class Collector:
         for t in staged:
             self._commit_one(slot, t)
 
+    def _open_episode(self, slot: int, episode_index: int) -> _Episode:
+        first_row = self.writer.rows if self.writer is not None else 0
+        ep = _Episode(self._next_episode_id, episode_index, first_row)
+        self._next_episode_id += 1
+        self._episode[slot] = ep
+        return ep
+
     def _commit_one(self, slot: int, t: Transition) -> None:
         ep = self._episode[slot]
         if ep is None or ep.episode_index != t.episode_index:
             if ep is not None:
                 self._end_episode(slot, ep, "incomplete")
                 self.metrics.episodes_incomplete += 1
-            first_row = self.writer.rows if self.writer is not None else 0
-            ep = _Episode(self._next_episode_id, t.episode_index, first_row)
-            self._next_episode_id += 1
-            self._episode[slot] = ep
+            ep = self._open_episode(slot, t.episode_index)
         if self.writer is not None:
             self.writer.append(t, ep.episode_id)
         ep.length += 1

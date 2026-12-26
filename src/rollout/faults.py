@@ -1,6 +1,6 @@
-"""Delay and crash injection for Gymnasium environments.
+"""Delay, crash and hang injection for Gymnasium environments.
 
-Every delay and crash in this repository is injected by this module; nothing here
+Every delay, crash and hang in this repository is injected by this module; nothing here
 observes a real failure. The wrapper is used by tests and by the measurements in
 ``results/``.
 """
@@ -42,8 +42,10 @@ class FaultConfig:
         deterministic schedule for tests: entry ``j`` is the number of steps into the
         environment's ``j``-th life (0 = first start, 1 = after the first restart, ...)
         at which it crashes. Lives past the end of the tuple never crash on schedule.
+    hang_prob, hang_at_steps:
+        the same for steps that never return.
     crash_slots:
-        which environment slots the schedule and ``crash_prob`` apply to. Empty means all.
+        which environment slots crash or hang. Empty means all.
     """
 
     delay_mean: float = 0.0
@@ -52,6 +54,8 @@ class FaultConfig:
     crash_prob: float = 0.0
     crash_kind: str = "hard"
     crash_at_steps: tuple[int, ...] = ()
+    hang_prob: float = 0.0
+    hang_at_steps: tuple[int, ...] = ()
     crash_slots: tuple[int, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
@@ -123,20 +127,21 @@ class FaultyEnv(gym.Wrapper):
             return self._mean_delay * mult
         return self._mean_delay
 
-    def _should_crash(self) -> bool:
-        cfg = self.config
-        if not cfg.applies_to(self.slot):
+    def _due(self, at_steps: tuple[int, ...], prob: float) -> bool:
+        if not self.config.applies_to(self.slot):
             return False
-        scheduled = self.life < len(cfg.crash_at_steps)
-        if scheduled and self.steps_this_life == cfg.crash_at_steps[self.life]:
+        if self.life < len(at_steps) and self.steps_this_life == at_steps[self.life]:
             return True
-        return cfg.crash_prob > 0 and self._rng.random() < cfg.crash_prob
+        return prob > 0 and self._rng.random() < prob
 
     def step(self, action):  # type: ignore[override]
         delay = self._delay()
         if delay > 0:
             time.sleep(delay)
-        if self._should_crash():
+        if self._due(self.config.hang_at_steps, self.config.hang_prob):
+            while True:
+                time.sleep(60)
+        if self._due(self.config.crash_at_steps, self.config.crash_prob):
             if self.config.crash_kind == "hard":
                 os._exit(3)
             raise InjectedFaultError(

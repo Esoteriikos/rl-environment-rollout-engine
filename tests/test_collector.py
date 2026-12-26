@@ -6,7 +6,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from doubles import LinearPolicy, make_counter_env, make_unpicklable_env
+from doubles import LinearPolicy, make_counter_env, make_trap_env, make_unpicklable_env
 from rollout.collector import Collector
 from rollout.envs import make_gym_env
 from rollout.faults import FaultConfig
@@ -175,3 +175,42 @@ def test_a_restart_does_not_hold_up_the_other_environments(monkeypatch) -> None:
                     steps_during_restart += crashed
                     pool.step([ev.slot], np.zeros(1, np.int64))
     assert others_stepped > 100
+
+
+@pytest.mark.parametrize("envs_per_worker", [1, 2])
+def test_a_hung_environment_resumes_without_changing_its_episodes(tmp_path, envs_per_worker):
+    make_env = partial(make_gym_env, "CartPole-v1")
+    _, clean = collect(tmp_path / "clean", make_env, steps=160, rule_all=True)
+    metrics, hung = collect(
+        tmp_path / "hung",
+        make_env,
+        steps=160,
+        rule_all=True,
+        pool_args={
+            "fault": FaultConfig(hang_at_steps=(10,), crash_slots=(1,)),
+            "step_timeout": 1.0,
+            "envs_per_worker": envs_per_worker,
+        },
+    )
+    assert (metrics.crashes, metrics.hangs, metrics.episodes_lost) == (1, 1, 0)
+    assert metrics.resumes == envs_per_worker
+    assert_no_gaps(hung)
+    assert_same_episodes(finished(clean), finished(hung), at_least=2)
+
+
+@pytest.mark.parametrize("checkpoint_every", [1, 3])
+def test_an_episode_that_always_crashes_is_given_up(tmp_path, checkpoint_every) -> None:
+    metrics, episodes = collect(
+        tmp_path / "r",
+        make_trap_env,
+        steps=60,
+        num_envs=1,
+        pool_args={"checkpoint_every": checkpoint_every},
+    )
+    assert_no_gaps(episodes)
+    assert metrics.episodes_lost >= 2
+    assert metrics.crashes == 3 * metrics.episodes_lost
+    lengths = {e["index"]["end_reason"]: len(e["step"]) for e in episodes}
+    assert (lengths["crash"], lengths["terminated"]) == (5, 10)
+    indexes = [e["index"]["episode_index"] for e in episodes]
+    assert indexes == list(range(len(indexes)))

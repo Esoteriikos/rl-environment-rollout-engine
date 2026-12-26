@@ -62,12 +62,16 @@ def add_run_args(p: argparse.ArgumentParser) -> None:
     )
     p.add_argument("--checkpoint-every", type=int, default=1)
     p.add_argument("--envs-per-worker", type=int, default=1, help="environments per process")
+    p.add_argument(
+        "--step-timeout", type=float, default=None, help="seconds before a step counts as hung"
+    )
     p.add_argument("--spares", type=int, default=1, help="warm spare worker processes")
     add_policy_args(p)
     p.add_argument("--delay-mean", type=float, default=0.0, help="added env delay, ms per step")
     p.add_argument("--delay-skew", type=float, default=1.0, help="slowest / fastest env delay")
     p.add_argument("--delay-jitter", type=float, default=0.0, help="lognormal sigma on delay")
     p.add_argument("--crash-prob", type=float, default=0.0, help="per-step crash probability")
+    p.add_argument("--hang-prob", type=float, default=0.0, help="per-step hang probability")
     p.add_argument("--crash-kind", choices=["hard", "soft"], default="hard")
     p.add_argument("--out", default=None, help="replay directory (default runs/<time>)")
     p.add_argument("--no-replay", action="store_true", help="do not write trajectories")
@@ -112,13 +116,14 @@ def make_policy(args: argparse.Namespace, obs_space: gym.Space, act_space: gym.S
 
 def run_command(args: argparse.Namespace) -> int:
     fault = None
-    if args.delay_mean > 0 or args.crash_prob > 0:
+    if args.delay_mean > 0 or args.crash_prob > 0 or args.hang_prob > 0:
         fault = FaultConfig(
             delay_mean=args.delay_mean / 1000.0,
             delay_skew=args.delay_skew,
             delay_jitter=args.delay_jitter,
             crash_prob=args.crash_prob,
             crash_kind=args.crash_kind,
+            hang_prob=args.hang_prob,
         )
     pool = EnvPool(
         partial(make_gym_env, args.env),
@@ -128,6 +133,7 @@ def run_command(args: argparse.Namespace) -> int:
         checkpoint_every=args.checkpoint_every,
         envs_per_worker=args.envs_per_worker,
         spares=args.spares,
+        step_timeout=args.step_timeout,
     )
     try:
         policy = make_policy(args, pool.observation_space, pool.action_space)
