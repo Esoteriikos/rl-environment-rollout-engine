@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-torch = ["torch>=2.6"]
+cuda = ["torch>=2.6"]
 
 [project.urls]
 Homepage = "https://github.com/Esoteriikos/rl-environment-rollout-engine"
@@ -34,6 +34,7 @@ dev = [
   "pytest>=8.0",
   "ruff>=0.8",
 ]
+unit = ["torch>=2.6"]
 
 [build-system]
 requires = ["hatchling"]
@@ -43,14 +44,25 @@ build-backend = "hatchling.build"
 packages = ["src/rollout"]
 
 [tool.uv]
-# CPU-only PyTorch wheels; the project never needs CUDA.
+# `cuda` is what runs the policy. `unit` is the small build that the unit tests
+# import in CI. They install different builds of the same package.
+conflicts = [[{ extra = "cuda" }, { group = "unit" }]]
+
 [[tool.uv.index]]
-name = "pytorch-cpu"
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-unit"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.uv.sources]
-torch = [{ index = "pytorch-cpu" }]
+torch = [
+  { index = "pytorch-cuda", extra = "cuda" },
+  { index = "pytorch-unit", group = "unit" },
+]
 
 [tool.ruff]
 line-length = 100
@@ -63,3 +75,4 @@ select = ["E", "F", "I", "UP", "B", "W", "N", "SIM", "RUF"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["gpu: needs a CUDA device"]

@@ -1,11 +1,53 @@
-"""Command line entry point: ``rollout run`` and ``rollout bench``."""
+"""Command line entry point: ``rollout run``."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import gymnasium as gym
 
 from rollout import __version__
+from rollout.collector import Collector
+from rollout.envs import make_gym_env
+from rollout.faults import FaultConfig
+from rollout.pool import EnvPool, space_shape_dtype
+from rollout.replay import ReplayWriter
+
+if TYPE_CHECKING:
+    from rollout.policy import Policy
+
+
+def add_run_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--env", default="CartPole-v1", help="Gymnasium environment id")
+    p.add_argument("--num-envs", type=int, default=8)
+    p.add_argument("--steps", type=int, default=20_000, help="environment steps to collect")
+    p.add_argument("--seconds", type=float, default=None, help="stop after this many seconds")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--min-batch", type=int, default=None, help="default: half of num-envs")
+    p.add_argument(
+        "--max-wait", type=float, default=5.0, help="ms the oldest ready env may wait; -1 = forever"
+    )
+    p.add_argument("--checkpoint-every", type=int, default=1)
+    p.add_argument("--spares", type=int, default=1, help="warm spare worker processes")
+    p.add_argument("--device", default="cuda", help="CUDA device, for example cuda:1")
+    p.add_argument("--hidden", type=int, default=256, help="policy hidden layer width")
+    p.add_argument("--layers", type=int, default=2, help="policy hidden layers")
+    p.add_argument("--weights", default=None, help="state_dict file for the policy")
+    p.add_argument("--sample", action="store_true", help="sample actions instead of argmax")
+    p.add_argument("--delay-mean", type=float, default=0.0, help="added env delay, ms per step")
+    p.add_argument("--delay-skew", type=float, default=1.0, help="slowest / fastest env delay")
+    p.add_argument("--delay-jitter", type=float, default=0.0, help="lognormal sigma on delay")
+    p.add_argument("--crash-prob", type=float, default=0.0, help="per-step crash probability")
+    p.add_argument("--crash-kind", choices=["hard", "soft"], default="hard")
+    p.add_argument("--out", default=None, help="replay directory (default runs/<time>)")
+    p.add_argument("--no-replay", action="store_true", help="do not write trajectories")
+    p.add_argument("--chunk-steps", type=int, default=4096)
+    p.add_argument("--metrics-json", default=None, help="also write metrics here")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -16,20 +58,86 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"rollout {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="collect steps and write a replay directory")
-    run.add_argument("--env", default="CartPole-v1", help="Gymnasium environment id")
-    run.add_argument("--num-envs", type=int, default=8)
-    run.add_argument("--steps", type=int, default=20_000, help="environment steps to collect")
-    run.add_argument("--seed", type=int, default=0)
+    add_run_args(run)
     return parser
+
+
+def make_policy(args: argparse.Namespace, obs_space: gym.Space, act_space: gym.Space) -> Policy:
+    # Workers re-import this module when it is the entry point; keep PyTorch out of them.
+    import torch
+
+    from rollout.policy import MLP, CudaPolicy
+
+    torch.manual_seed(args.seed)
+    module = MLP(obs_space, act_space, args.hidden, args.layers)
+    if args.weights:
+        module.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
+    return CudaPolicy(
+        module,
+        obs_space,
+        act_space,
+        max_batch=args.num_envs,
+        device=args.device,
+        sample=args.sample,
+        seed=args.seed,
+    )
+
+
+def run_command(args: argparse.Namespace) -> int:
+    fault = None
+    if args.delay_mean > 0 or args.crash_prob > 0:
+        fault = FaultConfig(
+            delay_mean=args.delay_mean / 1000.0,
+            delay_skew=args.delay_skew,
+            delay_jitter=args.delay_jitter,
+            crash_prob=args.crash_prob,
+            crash_kind=args.crash_kind,
+        )
+    pool = EnvPool(
+        partial(make_gym_env, args.env),
+        args.num_envs,
+        fault=fault,
+        seed=args.seed,
+        checkpoint_every=args.checkpoint_every,
+        spares=args.spares,
+    )
+    try:
+        policy = make_policy(args, pool.observation_space, pool.action_space)
+        writer = None
+        if not args.no_replay:
+            out = Path(args.out) if args.out else Path("runs") / time.strftime("%Y%m%d-%H%M%S")
+            writer = ReplayWriter(
+                out,
+                *space_shape_dtype(pool.observation_space),
+                *space_shape_dtype(pool.action_space),
+                chunk_steps=args.chunk_steps,
+            )
+        collector = Collector(
+            pool,
+            policy,
+            writer,
+            total_steps=args.steps,
+            min_batch=args.min_batch or max(1, args.num_envs // 2),
+            max_wait=None if args.max_wait < 0 else args.max_wait / 1000.0,
+            max_seconds=args.seconds,
+        )
+        metrics = collector.run()
+    finally:
+        pool.close()
+    print(metrics.table())
+    if writer is not None:
+        metrics.save(writer.path / "metrics.json")
+        print(f"replay: {writer.path} ({writer.rows} rows, {writer.episodes} episodes)")
+    if args.metrics_json:
+        metrics.save(args.metrics_json)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command == "run":
-        print(f"rollout run: env={args.env} num_envs={args.num_envs} steps={args.steps}")
-        print("Nothing runs yet; the collector lands in the next commits.")
-        return 0
+        return run_command(args)
     parser.error(f"unknown command {args.command}")
     return 2
 
