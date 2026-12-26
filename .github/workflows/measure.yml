@@ -7,19 +7,22 @@ on:
         description: length of each long run
         default: "20"
       tables:
-        description: also run the short measurements
+        description: short measurements to run, as a JSON list
+        default: '["rule", "fast", "workers", "timeout", "checkpoint", "limits"]'
+      soak:
+        description: also do the long runs
         type: boolean
         default: true
 
 jobs:
   tables:
-    if: inputs.tables
+    if: inputs.tables != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        what: [rule, workers, timeout, checkpoint, limits]
+        what: ${{ fromJSON(inputs.tables) }}
         seed: [0, 1, 2]
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +38,7 @@ jobs:
           path: out/
 
   soak:
+    if: inputs.soak
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:

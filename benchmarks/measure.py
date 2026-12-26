@@ -117,6 +117,37 @@ def rule(args: argparse.Namespace) -> Iterator[Row]:
                 yield {"batch_ms": batch_ms, "skew": skew, "rule": name, **numbers(m)}
 
 
+def fast(args: argparse.Namespace) -> Iterator[Row]:
+    """Environments with no added delay, where lockstep has little to wait for."""
+    n = 16
+    for batch_ms in (0.2, 1.0):
+        common: Row = {"fault": FaultConfig(), "seconds": args.seconds, "seed": args.seed}
+        m = run_async_vector_env(CARTPOLE, n, policy(batch_ms), **common)
+        yield {
+            "batch_ms": batch_ms,
+            "collector": "AsyncVectorEnv",
+            "envs_per_worker": 1,
+            "checkpoint_every": "none",
+            **numbers(m),
+        }
+        for per_worker, every in ((1, 1), (1, 16), (4, 1), (4, 16)):
+            m = run_engine(
+                CARTPOLE,
+                n,
+                policy(batch_ms),
+                envs_per_worker=per_worker,
+                checkpoint_every=every,
+                **common,
+            )
+            yield {
+                "batch_ms": batch_ms,
+                "collector": "engine",
+                "envs_per_worker": per_worker,
+                "checkpoint_every": every,
+                **numbers(m),
+            }
+
+
 def workers(args: argparse.Namespace) -> Iterator[Row]:
     """How many environments to put in one process."""
     n = 32
@@ -307,7 +338,7 @@ def write(path: Path, rows: list[Row]) -> None:
 
 
 def main() -> None:
-    tables = {f.__name__: f for f in (rule, workers, timeout, checkpoint, limits)}
+    tables = {f.__name__: f for f in (rule, fast, workers, timeout, checkpoint, limits)}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("what", choices=[*tables, "soak"])
     parser.add_argument("--out", type=Path, required=True)
