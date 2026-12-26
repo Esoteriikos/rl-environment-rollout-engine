@@ -27,8 +27,7 @@ def _summary(values: list[float]) -> dict[str, float]:
 @dataclass
 class Metrics:
     num_envs: int = 0
-    min_batch: int = 0
-    max_wait: float | None = None
+    rule: str = ""
     startup_time: float = 0.0
     wall_time: float = 0.0
     env_steps: int = 0
@@ -80,7 +79,7 @@ class Metrics:
         d = self.to_dict()
         rows = [
             ("environments", f"{self.num_envs}"),
-            ("batch rule", f"min_batch={self.min_batch} max_wait={_fmt_wait(self.max_wait)}"),
+            ("batch rule", self.rule),
             ("startup time", f"{self.startup_time:.2f} s"),
             ("collection time", f"{self.wall_time:.2f} s"),
             ("env steps", f"{self.env_steps}"),
@@ -101,10 +100,6 @@ class Metrics:
         ]
         width = max(len(k) for k, _ in rows)
         return "\n".join(f"{k:<{width}}  {v}" for k, v in rows)
-
-
-def _fmt_wait(w: float | None) -> str:
-    return "inf" if w is None else f"{w * 1000:.1f}ms"
 
 
 def _trip(s: dict[str, float]) -> str:
